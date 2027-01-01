@@ -12,7 +12,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #include <string>
 #include <string_view>
@@ -34,6 +33,8 @@
 using namespace Scintilla;
 using namespace Lexilla;
 
+namespace {
+
 /* Nested comments require keeping the value of the nesting level for every
    position in the document.  But since scintilla always styles line by line,
    we only need to store one value per line. The non-negative number indicates
@@ -42,16 +43,16 @@ using namespace Lexilla;
 
 // Underscore, letter, digit and universal alphas from C99 Appendix D.
 
-static bool IsWordStart(int ch) {
-	return (IsASCII(ch) && (isalpha(ch) || ch == '_')) || !IsASCII(ch);
+bool IsWordStart(int ch) {
+	return (IsASCII(ch) && (IsUpperOrLowerCase(ch) || ch == '_')) || !IsASCII(ch);
 }
 
-static bool IsWord(int ch) {
-	return (IsASCII(ch) && (isalnum(ch) || ch == '_')) || !IsASCII(ch);
+bool IsWord(int ch) {
+	return (IsASCII(ch) && (IsAlphaNumeric(ch) || ch == '_')) || !IsASCII(ch);
 }
 
-static bool IsDoxygen(int ch) {
-	if (IsASCII(ch) && islower(ch))
+bool IsDoxygen(int ch) {
+	if (IsASCII(ch) && IsLowerCase(ch))
 		return true;
 	if (ch == '$' || ch == '@' || ch == '\\' ||
 		ch == '&' || ch == '#' || ch == '<' || ch == '>' ||
@@ -60,11 +61,11 @@ static bool IsDoxygen(int ch) {
 	return false;
 }
 
-static bool IsStringSuffix(int ch) {
+bool IsStringSuffix(int ch) {
 	return ch == 'c' || ch == 'w' || ch == 'd';
 }
 
-static bool IsStreamCommentStyle(int style) {
+bool IsStreamCommentStyle(int style) {
 	return style == SCE_D_COMMENT ||
 		style == SCE_D_COMMENTDOC ||
 		style == SCE_D_COMMENTDOCKEYWORD ||
@@ -101,7 +102,7 @@ struct OptionsD {
 	}
 };
 
-static const char * const dWordLists[] = {
+const char * const dWordLists[] = {
 			"Primary keywords and identifiers",
 			"Secondary keywords and identifiers",
 			"Documentation comment keywords",
@@ -270,7 +271,7 @@ void SCI_METHOD LexerD::Lex(Sci_PositionU startPos, Sci_Position length, int ini
 				break;
 			case SCE_D_NUMBER:
 				// We accept almost anything because of hex. and number suffixes
-				if (IsASCII(sc.ch) && (isalnum(sc.ch) || sc.ch == '_')) {
+				if (IsASCII(sc.ch) && (IsAlphaNumeric(sc.ch) || sc.ch == '_')) {
 					continue;
 				} else if (sc.ch == '.' && sc.chNext != '.' && !numFloat) {
 					// Don't parse 0..2 as number.
@@ -568,4 +569,6 @@ void SCI_METHOD LexerD::Fold(Sci_PositionU startPos, Sci_Position length, int in
 	}
 }
 
-LexerModule lmD(SCLEX_D, LexerD::LexerFactoryD, "d", dWordLists);
+}
+
+extern const LexerModule lmD(SCLEX_D, LexerD::LexerFactoryD, "d", dWordLists);

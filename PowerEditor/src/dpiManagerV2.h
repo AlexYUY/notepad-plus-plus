@@ -16,7 +16,7 @@
 
 
 #pragma once
-#include "NppDarkMode.h"
+#include <windows.h>
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -50,9 +50,13 @@ public:
 	int getSystemMetricsForDpi(int nIndex) const {
 		return getSystemMetricsForDpi(nIndex, _dpi);
 	}
-	static DPI_AWARENESS_CONTEXT setThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT dpiContext);
-	static BOOL adjustWindowRectExForDpi(LPRECT lpRect, DWORD dwStyle, BOOL bMenu, DWORD dwExStyle, UINT dpi);
 
+	[[nodiscard]] static bool isValidDpiAwarenessContext(DPI_AWARENESS_CONTEXT value);
+	// includes check for `DPI_AWARENESS_CONTEXT dpiContext` via `isValidDpiAwarenessContext`
+	static DPI_AWARENESS_CONTEXT setThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT dpiContext);
+	static DPI_AWARENESS_CONTEXT getWindowDpiAwarenessContext(HWND hWnd);
+
+	static bool adjustWindowRectExForDpi(LPRECT lpRect, DWORD dwStyle, BOOL bMenu, DWORD dwExStyle, UINT dpi);
 
 	static UINT getDpiForSystem();
 	static UINT getDpiForWindow(HWND hWnd);
@@ -131,11 +135,33 @@ public:
 	static LOGFONT getDefaultGUIFontForDpi(HWND hWnd, FontType type = FontType::message) {
 		return getDefaultGUIFontForDpi(getDpiForWindow(hWnd), type);
 	}
+	static LOGFONT getDefaultGUIFontForDpi(UINT dpi, WORD fontSize, FontType type = FontType::message);
+	static LOGFONT getDefaultGUIFontForDpi(HWND hWnd, WORD fontSize, FontType type = FontType::message) {
+		return getDefaultGUIFontForDpi(getDpiForWindow(hWnd), fontSize, type);
+	}
+
 	LOGFONT getDefaultGUIFontForDpi(FontType type = FontType::message) const {
 		return getDefaultGUIFontForDpi(_dpi, type);
 	}
 
 	static void loadIcon(HINSTANCE hinst, const wchar_t* pszName, int cx, int cy, HICON* phico, UINT fuLoad = LR_DEFAULTCOLOR);
+
+	[[nodiscard]] static DWORD getTextScaleFactor();
+
+	[[nodiscard]] static int scaleFontForFactor(int pt, UINT textScaleFactor) {
+		static constexpr UINT defaultFontScaleFactor = 100;
+		return scale(pt, textScaleFactor, defaultFontScaleFactor);
+	}
+
+	[[nodiscard]] static int scaleFontForFactor(int pt) {
+		static const int scaleFactor = DPIManagerV2::getTextScaleFactor();
+		return scaleFontForFactor(pt, scaleFactor);
+	}
+
+	[[nodiscard]] static int getFontAdjustedHeight(HWND hWnd, HFONT hFont) noexcept;
+	[[nodiscard]] static int getFontAvgAlphaWidth(HWND hWnd, HFONT hFont) noexcept;
+	[[nodiscard]] static int getFontAvgAlphaWidth(HWND hWnd) noexcept;
+	[[nodiscard]] static int getFontDigitWidth(HWND hWnd, HFONT hFont) noexcept;
 
 private:
 	UINT _dpi = USER_DEFAULT_SCREEN_DPI;

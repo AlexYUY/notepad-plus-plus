@@ -16,7 +16,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #ifdef _MSC_VER
 #pragma warning(disable: 4786)
@@ -76,26 +75,31 @@ struct OptionSetVisualProlog : public OptionSet<OptionsVisualProlog> {
 };
 
 LexicalClass lexicalClasses[] = {
-    SCE_VISUALPROLOG_DEFAULT, "SCE_VISUALPROLOG_DEFAULT", "default", "Default style",
-    SCE_VISUALPROLOG_KEY_MAJOR, "SCE_VISUALPROLOG_KEY_MAJOR", "keyword major", "Major keyword",
-    SCE_VISUALPROLOG_KEY_MINOR, "SCE_VISUALPROLOG_KEY_MINOR", "keyword minor", "Minor keyword",
-    SCE_VISUALPROLOG_KEY_DIRECTIVE, "SCE_VISUALPROLOG_KEY_DIRECTIVE", "keyword preprocessor", "Directove keyword",
-    SCE_VISUALPROLOG_COMMENT_BLOCK, "SCE_VISUALPROLOG_COMMENT_BLOCK", "comment", "Multiline comment /* */",
-    SCE_VISUALPROLOG_COMMENT_LINE, "SCE_VISUALPROLOG_COMMENT_LINE", "comment line", "Line comment % ...",
-    SCE_VISUALPROLOG_COMMENT_KEY, "SCE_VISUALPROLOG_COMMENT_KEY", "comment documentation keyword", "Doc keyword in comment % @short ...",
-    SCE_VISUALPROLOG_COMMENT_KEY_ERROR, "SCE_VISUALPROLOG_COMMENT_KEY_ERROR", "comment", "A non recognized doc keyword % @qqq ...",
-    SCE_VISUALPROLOG_IDENTIFIER, "SCE_VISUALPROLOG_IDENTIFIER", "identifier", "Identifier (black)",
-    SCE_VISUALPROLOG_VARIABLE, "SCE_VISUALPROLOG_VARIABLE", "variable identifier", "Variable (green)",
-    SCE_VISUALPROLOG_ANONYMOUS, "SCE_VISUALPROLOG_ANONYMOUS", "variable anonymous identifier", "Anonymous Variable _XXX (dimmed green)",
-    SCE_VISUALPROLOG_NUMBER, "SCE_VISUALPROLOG_NUMBER", "numeric", "Number",
-    SCE_VISUALPROLOG_OPERATOR, "SCE_VISUALPROLOG_OPERATOR", "operator", "Operator",
-    SCE_VISUALPROLOG_STRING, "SCE_VISUALPROLOG_STRING", "literal string", "String literal",
-    SCE_VISUALPROLOG_STRING_QUOTE, "SCE_VISUALPROLOG_STRING_QUOTE", "literal string quote", "Quotes surrounding string literals",
-    SCE_VISUALPROLOG_STRING_ESCAPE, "SCE_VISUALPROLOG_STRING_ESCAPE", "literal string escapesequence", "Escape sequence in string literal",
-    SCE_VISUALPROLOG_STRING_ESCAPE_ERROR, "SCE_VISUALPROLOG_STRING_ESCAPE_ERROR", "error literal string escapesequence", "Error in escape sequence in string literal",
-    SCE_VISUALPROLOG_STRING_EOL, "SCE_VISUALPROLOG_STRING_EOL", "literal string multiline raw escapesequence", "Verbatim/multiline string literal EOL",
-    SCE_VISUALPROLOG_EMBEDDED, "SCE_VISUALPROLOG_EMBEDDED", "literal string embedded", "Embedded syntax [| ... |]",
-    SCE_VISUALPROLOG_PLACEHOLDER, "SCE_VISUALPROLOG_PLACEHOLDER", "operator embedded", "Syntax place holder {| ... |}:ident in embedded syntax"
+    0, "SCE_VISUALPROLOG_DEFAULT", "default", "Default style",
+    1, "SCE_VISUALPROLOG_KEY_MAJOR", "keyword major", "Major keyword",
+    2, "SCE_VISUALPROLOG_KEY_MINOR", "keyword minor", "Minor keyword",
+    3, "SCE_VISUALPROLOG_KEY_DIRECTIVE", "keyword preprocessor", "Directove keyword",
+    4, "SCE_VISUALPROLOG_COMMENT_BLOCK", "comment", "Multiline comment /* */",
+    5, "SCE_VISUALPROLOG_COMMENT_LINE", "comment line", "Line comment % ...",
+    6, "SCE_VISUALPROLOG_COMMENT_KEY", "comment documentation keyword", "Doc keyword in comment % @short ...",
+    7, "SCE_VISUALPROLOG_COMMENT_KEY_ERROR", "comment", "A non recognized doc keyword % @qqq ...",
+    8, "SCE_VISUALPROLOG_IDENTIFIER", "identifier", "Identifier (black)",
+    9, "SCE_VISUALPROLOG_VARIABLE", "variable identifier", "Variable (green)",
+    10, "SCE_VISUALPROLOG_ANONYMOUS", "variable anonymous identifier", "Anonymous Variable _XXX (dimmed green)",
+    11, "SCE_VISUALPROLOG_NUMBER", "numeric", "Number",
+    12, "SCE_VISUALPROLOG_OPERATOR", "operator", "Operator",
+    13, "SCE_VISUALPROLOG_UNUSED1", "unused", "",
+    14, "SCE_VISUALPROLOG_UNUSED2", "unused", "",
+    15, "SCE_VISUALPROLOG_UNUSED3", "unused", "",
+    16, "SCE_VISUALPROLOG_STRING_QUOTE", "literal string quote", "Quotes surrounding string literals",
+    17, "SCE_VISUALPROLOG_STRING_ESCAPE", "literal string escapesequence", "Escape sequence in string literal",
+    18, "SCE_VISUALPROLOG_STRING_ESCAPE_ERROR", "error literal string escapesequence", "Error in escape sequence in string literal",
+    19, "SCE_VISUALPROLOG_UNUSED4", "unused", "",
+    20, "SCE_VISUALPROLOG_STRING", "literal string", "String literal",
+    21, "SCE_VISUALPROLOG_UNUSED5", "unused", "",
+    22, "SCE_VISUALPROLOG_STRING_EOL", "literal string multiline raw escapesequence", "Verbatim/multiline string literal EOL",
+    23, "SCE_VISUALPROLOG_EMBEDDED", "literal string embedded", "Embedded syntax [| ... |]",
+    24, "SCE_VISUALPROLOG_PLACEHOLDER", "operator embedded", "Syntax place holder {| ... |}:ident in embedded syntax"
 };
 
 LexicalClass getLexicalClass(int style) {
@@ -316,7 +320,10 @@ public:
     }
 
     void enter(kind k) {
-        kindStack = kindStack << 2 | k;
+        // Two bits per level in an int: more than 15 levels would set the sign bit and make stateKind2() recurse forever.
+        if (kindStack < (1 << 28)) {
+            kindStack = kindStack << 2 | k;
+        }
     }
 
     void leave(kind k) {
@@ -558,7 +565,7 @@ void SCI_METHOD LexerVisualProlog::Lex(Sci_PositionU startPos, Sci_Position leng
             styler.SetLineState(currentLineEntry, ls.getState());
         }
         if (sc.MatchLineEnd() | sc.atLineEnd) {
-            if (sc.More()) { // currentLine can be outside the document 
+            if (sc.More()) { // currentLine can be outside the document
                 styler.SetLineState(sc.currentLine, ls.getState());
             }
         }
@@ -629,19 +636,11 @@ void SCI_METHOD LexerVisualProlog::Lex(Sci_PositionU startPos, Sci_Position leng
 // level store to make it easy to pick up with each increment
 // and to make it possible to fiddle the current level for "} else {".
 
-#if defined(__clang__)
-#if __has_warning("-Wunused-but-set-variable")
-// Disable warning for visibleChars
-#pragma clang diagnostic ignored "-Wunused-but-set-variable"
-#endif
-#endif
-
 void SCI_METHOD LexerVisualProlog::Fold(Sci_PositionU startPos, Sci_Position length, int initStyle, IDocument* pAccess) {
 
     LexAccessor styler(pAccess);
 
     Sci_PositionU endPos = startPos + length;
-    int visibleChars = 0;
     Sci_Position currentLine = styler.GetLine(startPos);
     int levelCurrent = SC_FOLDLEVELBASE;
     if (currentLine > 0)
@@ -669,8 +668,6 @@ void SCI_METHOD LexerVisualProlog::Fold(Sci_PositionU startPos, Sci_Position len
                 levelNext--;
             }
         }
-        if (!IsASpace(ch))
-            visibleChars++;
         if (atEOL || (i == endPos - 1)) {
             int levelUse = levelCurrent;
             int lev = levelUse | levelNext << 16;
@@ -686,10 +683,9 @@ void SCI_METHOD LexerVisualProlog::Fold(Sci_PositionU startPos, Sci_Position len
                 // There is an empty line at end of file so give it same level and empty
                 styler.SetLevel(currentLine, (levelCurrent | levelCurrent << 16) | SC_FOLDLEVELWHITEFLAG);
             }
-            visibleChars = 0;
         }
     }
 }
 }
 
-LexerModule lmVisualProlog(SCLEX_VISUALPROLOG, LexerVisualProlog::LexerFactoryVisualProlog, "visualprolog", visualPrologWordLists);
+extern const LexerModule lmVisualProlog(SCLEX_VISUALPROLOG, LexerVisualProlog::LexerFactoryVisualProlog, "visualprolog", visualPrologWordLists);

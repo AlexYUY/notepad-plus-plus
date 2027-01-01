@@ -11,7 +11,6 @@
 #include <cstdlib>
 #include <cassert>
 #include <cstring>
-#include <cctype>
 
 #include <string>
 #include <string_view>
@@ -128,7 +127,7 @@ protected:
 	std::string m_lastPropertyValue;
 };
 
-LexerModule lmEDIFACT(SCLEX_EDIFACT, LexerEDIFACT::Factory, "edifact");
+extern const LexerModule lmEDIFACT(SCLEX_EDIFACT, LexerEDIFACT::Factory, "edifact");
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -168,7 +167,8 @@ void LexerEDIFACT::Lex(Sci_PositionU startPos, Sci_Position length, int, IDocume
 	{
 		posCurrent = ForwardPastWhitespace(pAccess, posCurrent, posFinish);
 		// Mark whitespace as default
-		styler.ColourTo(posCurrent - 1, SCE_EDI_DEFAULT);
+		if (posCurrent > 0)
+			styler.ColourTo(posCurrent - 1, SCE_EDI_DEFAULT);
 		if (posCurrent >= posFinish)
 			break;
 
@@ -280,7 +280,7 @@ void LexerEDIFACT::Fold(Sci_PositionU startPos, Sci_Position length, int, IDocum
 			startPos++;
 			continue;
 		}
-		
+
 		// Segment!
 		pAccess->GetCharRange(SegmentHeader, startPos, 3);
 		if (SegmentHeader[0] != 'U' || SegmentHeader[1] != 'N')

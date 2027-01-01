@@ -34,7 +34,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #include <string>
 #include <string_view>
@@ -52,21 +51,23 @@
 
 using namespace Lexilla;
 
-static bool IsMatlabCommentChar(int c) {
+namespace {
+
+bool IsMatlabCommentChar(int c) {
 	return (c == '%') ;
 }
 
-static bool IsOctaveCommentChar(int c) {
+bool IsOctaveCommentChar(int c) {
 	return (c == '%' || c == '#') ;
 }
 
-static inline int LowerCase(int c) {
+inline int LowerCase(int c) {
 	if (c >= 'A' && c <= 'Z')
 		return 'a' + c - 'A';
 	return c;
 }
 
-static int CheckKeywordFoldPoint(char *str) {
+int CheckKeywordFoldPoint(char *str) {
 	if (strcmp ("if", str) == 0 ||
 		strcmp ("for", str) == 0 ||
 		strcmp ("switch", str) == 0 ||
@@ -88,7 +89,7 @@ static int CheckKeywordFoldPoint(char *str) {
 	return 0;
 }
 
-static bool IsSpaceToEOL(Sci_Position startPos, Accessor &styler) {
+bool IsSpaceToEOL(Sci_Position startPos, Accessor &styler) {
 	Sci_Position line = styler.GetLine(startPos);
 	Sci_Position eol_pos = styler.LineStart(line + 1) - 1;
 	for (Sci_Position i = startPos; i < eol_pos; i++) {
@@ -107,7 +108,7 @@ static bool IsSpaceToEOL(Sci_Position startPos, Accessor &styler) {
 #define MATLAB_STATE_IN_CLASS_SCOPE      (1 <<(MATLAB_STATE_FLAGS_OFFSET+1))
 #define MATLAB_STATE_IN_ARGUMENTS_SCOPE  (1 <<(MATLAB_STATE_FLAGS_OFFSET+2))
 
-static int ComposeLineState(int commentDepth,
+int ComposeLineState(int commentDepth,
 							int foldingLevel,
 							int expectingArgumentsBlock,
 							int inClassScope,
@@ -125,7 +126,7 @@ static int ComposeLineState(int commentDepth,
 				& MATLAB_STATE_IN_ARGUMENTS_SCOPE);
 }
 
-static void ColouriseMatlabOctaveDoc(
+void ColouriseMatlabOctaveDoc(
             Sci_PositionU startPos, Sci_Position length, int initStyle,
             WordList *keywordlists[], Accessor &styler,
             bool (*IsCommentChar)(int),
@@ -242,7 +243,7 @@ static void ColouriseMatlabOctaveDoc(
 				sc.SetState(SCE_MATLAB_DEFAULT);
 			}
 		} else if (sc.state == SCE_MATLAB_KEYWORD) {
-			if (!isalnum(sc.ch) && sc.ch != '_') {
+			if (!IsAlphaNumeric(sc.ch) && sc.ch != '_') {
 				char s[100];
 				sc.GetCurrent(s, sizeof(s));
 				bool notKeyword = false;
@@ -302,7 +303,7 @@ static void ColouriseMatlabOctaveDoc(
 			styler.SetLineState(curLine, ComposeLineState(
 				commentDepth, foldingLevel, expectingArgumentsBlock, inClassScope, inArgumentsScope));
 		} else if (sc.state == SCE_MATLAB_NUMBER) {
-			if (!isdigit(sc.ch) && sc.ch != '.'
+			if (!IsADigit(sc.ch) && sc.ch != '.'
 			        && !(sc.ch == 'e' || sc.ch == 'E')
 			        && !((sc.ch == '+' || sc.ch == '-') && (sc.chPrev == 'e' || sc.chPrev == 'E'))
 			        && !(((sc.ch == 'x' || sc.ch == 'X') && sc.chPrev == '0') || (sc.ch >= 'a' && sc.ch <= 'f') || (sc.ch >= 'A' && sc.ch <= 'F'))
@@ -394,9 +395,9 @@ static void ColouriseMatlabOctaveDoc(
 				}
 			} else if (sc.ch == '"') {
 				sc.SetState(SCE_MATLAB_DOUBLEQUOTESTRING);
-			} else if (isdigit(sc.ch) || (sc.ch == '.' && isdigit(sc.chNext))) {
+			} else if (IsADigit(sc.ch) || (sc.ch == '.' && IsADigit(sc.chNext))) {
 				sc.SetState(SCE_MATLAB_NUMBER);
-			} else if (isalpha(sc.ch)) {
+			} else if (IsUpperOrLowerCase(sc.ch)) {
 				sc.SetState(SCE_MATLAB_KEYWORD);
 			} else if (isoperator(static_cast<char>(sc.ch)) || sc.ch == '@' || sc.ch == '\\') {
 				if (sc.ch == '(' || sc.ch == '[' || sc.ch == '{') {
@@ -419,17 +420,17 @@ static void ColouriseMatlabOctaveDoc(
 	sc.Complete();
 }
 
-static void ColouriseMatlabDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
+void ColouriseMatlabDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
                                WordList *keywordlists[], Accessor &styler) {
 	ColouriseMatlabOctaveDoc(startPos, length, initStyle, keywordlists, styler, IsMatlabCommentChar, true);
 }
 
-static void ColouriseOctaveDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
+void ColouriseOctaveDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
                                WordList *keywordlists[], Accessor &styler) {
 	ColouriseMatlabOctaveDoc(startPos, length, initStyle, keywordlists, styler, IsOctaveCommentChar, false);
 }
 
-static void FoldMatlabOctaveDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
+void FoldMatlabOctaveDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
                                 WordList *[], Accessor &styler,
                                 bool (*IsComment)(int ch)) {
 
@@ -503,26 +504,28 @@ static void FoldMatlabOctaveDoc(Sci_PositionU startPos, Sci_Position length, int
 	}
 }
 
-static void FoldMatlabDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
+void FoldMatlabDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
                           WordList *keywordlists[], Accessor &styler) {
 	FoldMatlabOctaveDoc(startPos, length, initStyle, keywordlists, styler, IsMatlabCommentChar);
 }
 
-static void FoldOctaveDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
+void FoldOctaveDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
                           WordList *keywordlists[], Accessor &styler) {
 	FoldMatlabOctaveDoc(startPos, length, initStyle, keywordlists, styler, IsOctaveCommentChar);
 }
 
-static const char * const matlabWordListDesc[] = {
+const char * const matlabWordListDesc[] = {
 	"Keywords",
 	0
 };
 
-static const char * const octaveWordListDesc[] = {
+const char * const octaveWordListDesc[] = {
 	"Keywords",
 	0
 };
 
-LexerModule lmMatlab(SCLEX_MATLAB, ColouriseMatlabDoc, "matlab", FoldMatlabDoc, matlabWordListDesc);
+}
 
-LexerModule lmOctave(SCLEX_OCTAVE, ColouriseOctaveDoc, "octave", FoldOctaveDoc, octaveWordListDesc);
+extern const LexerModule lmMatlab(SCLEX_MATLAB, ColouriseMatlabDoc, "matlab", FoldMatlabDoc, matlabWordListDesc);
+
+extern const LexerModule lmOctave(SCLEX_OCTAVE, ColouriseOctaveDoc, "octave", FoldOctaveDoc, octaveWordListDesc);

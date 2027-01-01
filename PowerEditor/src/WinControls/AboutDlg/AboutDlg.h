@@ -17,9 +17,13 @@
 
 #pragma once
 
+#include <windows.h>
+
+#include <string>
+
 #include "URLCtrl.h"
-#include "resource.h"
 #include "StaticDialog.h"
+#include "Window.h"
 
 #define LICENCE_TXT \
 L"This program is free software; you can redistribute it and/or \
@@ -45,13 +49,12 @@ public :
 
 	void destroy() override {
 		//_emailLink.destroy();
-		_pageLink.destroy();
 		if (_hIcon != nullptr)
 		{
 			::DestroyIcon(_hIcon);
 			_hIcon = nullptr;
 		}
-	};
+	}
 
 protected :
 	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
@@ -72,13 +75,13 @@ public:
 		_isAdmin = isAdmin;
 		_loadedPlugins = loadedPlugins;
 		Window::init(hInst, parent);
-	};
+	}
 
 	void doDialog();
 
 	void refreshDebugInfo();
 
-	void destroy() override {};
+	void destroy() override {}
 
 protected:
 	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
@@ -90,6 +93,26 @@ private:
 	const std::wstring _cmdLinePlaceHolder { L"$COMMAND_LINE_PLACEHOLDER$" };
 	bool _isAdmin = false;
 	std::wstring _loadedPlugins;
+
+	using Window::init;
+};
+
+
+class CmdLineArgsDlg : public StaticDialog
+{
+public:
+	CmdLineArgsDlg() = default;
+
+	void doDialog();
+	void destroy() override {}
+
+protected:
+	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+
+	HFONT _hCmdLineEditFont = nullptr;
+
+	void setFont();
+	void destroyFont() noexcept;
 };
 
 class DoSaveOrNotBox : public StaticDialog
@@ -103,15 +126,15 @@ public:
 			_fn = fn;
 
 		_isMulti = isMulti;
-	};
+	}
 
 	void doDialog(bool isRTL = false);
 
-	void destroy() override {};
+	void destroy() override {}
 
 	int getClickedButtonId() const {
-		return clickedButtonId;
-	};
+		return _clickedButtonId;
+	}
 
 	void changeLang();
 
@@ -119,9 +142,11 @@ protected:
 	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
 
 private:
-	int clickedButtonId = -1;
+	int _clickedButtonId = -1;
 	std::wstring _fn;
 	bool _isMulti = false;
+
+	using Window::init;
 };
 
 class DoSaveAllBox : public StaticDialog
@@ -131,11 +156,11 @@ public:
 
 	void doDialog(bool isRTL = false);
 
-	void destroy() override {};
+	void destroy() override {}
 
 	int getClickedButtonId() const {
-		return clickedButtonId;
-	};
+		return _clickedButtonId;
+	}
 
 	void changeLang();
 
@@ -143,5 +168,39 @@ protected:
 	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
 
 private:
-	int clickedButtonId = -1;
+	int _clickedButtonId = -1;
+};
+
+class NetworkPathWarningBox : public StaticDialog
+{
+public:
+	NetworkPathWarningBox() = default;
+
+	void init(HINSTANCE hInst, HWND parent, const std::wstring& path, const char* titleTag = nullptr) {
+		Window::init(hInst, parent);
+		_networkPath = path;
+		if (titleTag)
+			_titleTag = titleTag;
+	}
+
+	void doDialog(bool isRTL = false);
+
+	void destroy() override {}
+
+	int getClickedButtonId() const {
+		return _clickedButtonId;
+	}
+
+	void changeLang();
+
+protected:
+	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+
+private:
+	int _clickedButtonId = -1;
+	std::wstring _networkPath;
+	std::string _titleTag;
+	HWND _hwndServerWhiteListTip = nullptr;
+
+	using Window::init;
 };

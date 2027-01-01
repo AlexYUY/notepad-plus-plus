@@ -13,7 +13,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #include <string>
 #include <string_view>
@@ -35,7 +34,7 @@ using namespace Lexilla;
 static inline bool IsAWordChar(int ch)
 {
 	return ch >= 0x80 ||
-				(isalnum(ch) || ch == '_');
+				(IsAlphaNumeric(ch) || ch == '_');
 }
 
 static void ColouriseFlagShipDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
@@ -352,4 +351,4 @@ static const char * const FSWordListDesc[] = {
 	0
 };
 
-LexerModule lmFlagShip(SCLEX_FLAGSHIP, ColouriseFlagShipDoc, "flagship", FoldFlagShipDoc, FSWordListDesc);
+extern const LexerModule lmFlagShip(SCLEX_FLAGSHIP, ColouriseFlagShipDoc, "flagship", FoldFlagShipDoc, FSWordListDesc);

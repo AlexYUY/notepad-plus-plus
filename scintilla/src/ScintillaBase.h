@@ -14,6 +14,11 @@ namespace Scintilla::Internal {
 // blue, with different patterns.
 constexpr ColourRGBA colourIME(0x0, 0x0, 0xffU);
 
+constexpr int IndicatorInput = static_cast<int>(Scintilla::IndicatorNumbers::Ime);
+constexpr int IndicatorTarget = IndicatorInput + 1;
+constexpr int IndicatorConverted = IndicatorInput + 2;
+constexpr int IndicatorUnknown = IndicatorInput + 3;
+
 class LexState;
 /**
  */
@@ -47,11 +52,6 @@ protected:
 	void Colourise(int start, int end);
 
 	ScintillaBase();
-	// Deleted so ScintillaBase objects can not be copied.
-	ScintillaBase(const ScintillaBase &) = delete;
-	ScintillaBase(ScintillaBase &&) = delete;
-	ScintillaBase &operator=(const ScintillaBase &) = delete;
-	ScintillaBase &operator=(ScintillaBase &&) = delete;
 	// ~ScintillaBase() in public section
 	void Initialise() override {}
 	void Finalise() override;
@@ -60,6 +60,9 @@ protected:
 	void Command(int cmdId);
 	void CancelModes() override;
 	int KeyCommand(Scintilla::Message iMessage) override;
+
+	void MoveImeCarets(Sci::Position offset) noexcept;
+	void DrawImeIndicator(int indicator, Sci::Position len);
 
 	void AutoCompleteInsert(Sci::Position startPos, Sci::Position removeLen, std::string_view text);
 	void AutoCompleteStart(Sci::Position lenEntered, const char *list);
@@ -89,6 +92,12 @@ protected:
 	void NotifyStyleToNeeded(Sci::Position endStyleNeeded) override;
 
 public:
+	// Deleted so ScintillaBase objects can not be copied.
+	ScintillaBase(const ScintillaBase &) = delete;
+	ScintillaBase(ScintillaBase &&) = delete;
+	ScintillaBase &operator=(const ScintillaBase &) = delete;
+	ScintillaBase &operator=(ScintillaBase &&) = delete;
+
 	~ScintillaBase() override;
 
 	// Public so scintilla_send_message can use it

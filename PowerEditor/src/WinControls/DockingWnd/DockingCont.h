@@ -16,12 +16,14 @@
 
 
 #pragma once
-#include "resource.h"
-#include "Docking.h"
-#include <vector>
-#include "StaticDialog.h"
-#include "Common.h"
 
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+#include "Docking.h"
+#include "StaticDialog.h"
 
 // window styles
 #define POPUP_STYLES		(WS_POPUP|WS_CLIPSIBLINGS|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_MAXIMIZEBOX)
@@ -42,64 +44,66 @@ enum eMousePos {
 #define CLOSEBTN_POS_LEFT	3
 #define CLOSEBTN_POS_TOP	3
 
-constexpr int g_dockingContCloseBtnSize = 12;
+inline constexpr int g_dockingContCloseBtnSize = 12;
 
-constexpr int g_dockingContTabIconSize = 16;
-constexpr int g_dockingContTabIconPadding = 3;
+inline constexpr int g_dockingContTabIconSize = 16;
+inline constexpr int g_dockingContTabIconPadding = 3;
 
 class DockingCont : public StaticDialog
 {
 public:
 	DockingCont();
-	~DockingCont();
+	~DockingCont() override;
 
-	HWND getTabWnd() {
+	HWND getTabWnd() const {
 		return _hContTab;
-	};
-	HWND getCaptionWnd() { 
+	}
+	HWND getCaptionWnd() const {
 		if (_isFloating == false)
 			return _hCaption;
 		else
 			return _hSelf;
-	};
+	}
 
-	tTbData* createToolbar(const tTbData& data);
-	void	 removeToolbar(const tTbData& data);
-	tTbData* findToolbarByWnd(HWND hClient);
-	tTbData* findToolbarByName(wchar_t* pszName);
+	DockedWidgetData* createDockedWidget(const DockedWidgetData& data);
+	void removeDockedWidget(const DockedWidgetData& data);
+	DockedWidgetData* findDockedWidgetByWnd(HWND hClient);
+	DockedWidgetData* findDockedWidgetByName(wchar_t* pszName);
 
-	void showToolbar(tTbData *pTbData, BOOL state);
+	void showDockedWidget(DockedWidgetData *pTbData, BOOL state);
 
 	BOOL updateInfo(HWND hClient) {
-		for (size_t iTb = 0; iTb < _vTbData.size(); ++iTb)
+		for (size_t iTb = 0; iTb < _dwDataVect.size(); ++iTb)
 		{
-			if (_vTbData[iTb]->hClient == hClient)
+			if (_dwDataVect[iTb]->hClient == hClient)
 			{
 				updateCaption();
 				return TRUE;
 			}
 		}
 		return FALSE;
-	};
+	}
 
-	void setActiveTb(tTbData* pTbData);
+	void setActiveTb(DockedWidgetData* pTbData);
 	void setActiveTb(int iItem);
 	int getActiveTb();
-	tTbData * getDataOfActiveTb();
-	std::vector<tTbData *> getDataOfAllTb() {
-		return _vTbData;
-	};
-	std::vector<tTbData *> getDataOfVisTb();
-	bool isTbVis(tTbData* data);
+	DockedWidgetData * getDataOfActiveTb();
+
+	const std::vector<DockedWidgetData*>& getDataOfAllTb() const {
+		return _dwDataVect;
+	}
+
+	std::vector<DockedWidgetData *> getDataOfVisTb();
+	bool isTbVis(DockedWidgetData* data);
 
 	void doDialog(bool willBeShown = true, bool isFloating = false);
 
-	bool isFloating() {
+	bool isFloating() const {
 		return _isFloating;
 	}
 
-	size_t getElementCnt() {
-		return _vTbData.size();
+	size_t getElementCnt() const {
+		return _dwDataVect.size();
 	}
 
 	// interface function for gripper
@@ -107,36 +111,31 @@ public:
 		BOOL	dragFromTabTemp = _dragFromTab;
 		_dragFromTab = FALSE;
 		return dragFromTabTemp;
-	};
-
-	void setCaptionTop(BOOL isTopCaption) {
-		_isTopCaption = (isTopCaption == CAPTION_TOP);
-		onSize();
-	};
+	}
 
 	void focusClient();
 
 	void SetActive(BOOL bState) {
 		_isActive = bState;
 		updateCaption();
-	};
+	}
 
 	void destroy() override {
-		for (auto& tTbData : _vTbData)
+		for (auto& dwData : _dwDataVect)
 		{
-			if (tTbData->hIconTab != nullptr)
+			if (dwData->hIconTab != nullptr)
 			{
-				::DestroyIcon(tTbData->hIconTab);
-				tTbData->hIconTab = nullptr;
+				::DestroyIcon(dwData->hIconTab);
+				dwData->hIconTab = nullptr;
 			}
-			delete tTbData;
+			delete dwData;
 		}
 		::DestroyWindow(_hSelf);
-	};
+	}
 
 	void destroyFonts();
 
-protected :
+protected:
 
 	// Subclassing caption
 	LRESULT runProcCaption(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam);
@@ -146,7 +145,7 @@ protected :
 	LRESULT runProcTab(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam);
 	static LRESULT CALLBACK DockingTabSubclass(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
 
-	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override;
+	intptr_t CALLBACK run_dlgProc(UINT Message, WPARAM wParam, LPARAM lParam) override;
 
 	// drawing functions
 	void drawCaptionItem(DRAWITEMSTRUCT *pDrawItemStruct);
@@ -154,20 +153,21 @@ protected :
 	void onSize();
 
 	// functions for caption handling and drawing
-	eMousePos isInRect(HWND hwnd, int x, int y);
+	eMousePos isInRect(HWND hwnd, int x, int y) const;
 
-	// handling of toolbars
+	// handling of docked widgets
 	void doClose(BOOL closeAll);
 
 	// return new item
-	int  searchPosInTab(tTbData* pTbData);
+	int  searchPosInTab(DockedWidgetData* pTbData) const;
 	void selectTab(int iTab);
 
-	int  hideToolbar(tTbData* pTbData, BOOL hideClient = TRUE);
-	void viewToolbar(tTbData *pTbData);
-	int  removeTab(tTbData* pTbData) {
-		return hideToolbar(pTbData, FALSE);
-	};
+	int  hideDockedWidget(DockedWidgetData* pTbData, BOOL hideClient = TRUE);
+	void viewDockedWidget(DockedWidgetData *pTbData);
+
+	int  removeTab(DockedWidgetData* pTbData) {
+		return hideDockedWidget(pTbData, FALSE);
+	}
 
 	bool updateCaption();
 	LPARAM NotifyParent(UINT message);
@@ -185,7 +185,6 @@ private:
 	HFONT _hFontCaption = nullptr;
 
 	// caption params
-	BOOL _isTopCaption = CAPTION_TOP;
 	std::wstring _pszCaption;
 
 	BOOL _isMouseDown = FALSE;
@@ -216,6 +215,5 @@ private:
 	int _closeButtonHeight = g_dockingContCloseBtnSize;
 
 	// data of added windows
-	std::vector<tTbData *> _vTbData;
+	std::vector<DockedWidgetData *> _dwDataVect;
 };
-

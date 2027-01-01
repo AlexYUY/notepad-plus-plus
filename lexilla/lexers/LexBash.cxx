@@ -39,18 +39,18 @@ using namespace Lexilla;
 
 namespace {
 
-#define HERE_DELIM_MAX			256
+constexpr int hereDelimMax = 256;
 
 // define this if you want 'invalid octals' to be marked as errors
 // usually, this is not a good idea, permissive lexing is better
 #undef PEDANTIC_OCTAL
 
-#define BASH_BASE_ERROR			65
-#define BASH_BASE_DECIMAL		66
-#define BASH_BASE_HEX			67
+constexpr int bashBaseError = 65;
+constexpr int bashBaseDecimal = 66;
+constexpr int bashBaseHex = 67;
 #ifdef PEDANTIC_OCTAL
-#define BASH_BASE_OCTAL			68
-#define	BASH_BASE_OCTAL_ERROR	69
+constexpr int bashBaseOctal = 68;
+constexpr int bashBaseOctalError = 69;
 #endif
 
 // state constants for parts of a bash command segment
@@ -86,7 +86,7 @@ enum class QuoteStyle {
 	Arithmetic,		// $(()), $[]
 };
 
-#define BASH_QUOTE_STACK_MAX	7
+constexpr int bashQuoteStackMax = 7;
 #define BASH_SPECIAL_PARAMETER	"*@#?-$!"
 
 constexpr int commandSubstitutionFlag = 0x40;
@@ -94,11 +94,13 @@ constexpr int MaskCommand(int state) noexcept {
 	return state & ~commandSubstitutionFlag;
 }
 
+constexpr int decimalBase = 10;
+
 constexpr int translateBashDigit(int ch) noexcept {
 	if (ch >= '0' && ch <= '9') {
 		return ch - '0';
 	} else if (ch >= 'a' && ch <= 'z') {
-		return ch - 'a' + 10;
+		return ch - 'a' + decimalBase;
 	} else if (ch >= 'A' && ch <= 'Z') {
 		return ch - 'A' + 36;
 	} else if (ch == '@') {
@@ -106,18 +108,18 @@ constexpr int translateBashDigit(int ch) noexcept {
 	} else if (ch == '_') {
 		return 63;
 	}
-	return BASH_BASE_ERROR;
+	return bashBaseError;
 }
 
-int getBashNumberBase(char *s) noexcept {
+int getBashNumberBase(std::string_view s) noexcept {
 	int i = 0;
 	int base = 0;
-	while (*s) {
-		base = base * 10 + (*s++ - '0');
+	for (const char ch : s) {
+		base = (base * decimalBase) + (ch - '0');
 		i++;
 	}
 	if (base > 64 || i > 2) {
-		return BASH_BASE_ERROR;
+		return bashBaseError;
 	}
 	return base;
 }
@@ -164,7 +166,7 @@ bool IsCommentLine(Sci_Position line, LexAccessor &styler) {
 		const char ch = styler[i];
 		if (ch == '#')
 			return true;
-		else if (ch != ' ' && ch != '\t')
+		if (ch != ' ' && ch != '\t')
 			return false;
 	}
 	return false;
@@ -279,9 +281,9 @@ public:
 	int insideCommand = 0;
 	unsigned backtickLevel = 0;
 	QuoteCls Current;
-	QuoteCls Stack[BASH_QUOTE_STACK_MAX];
+	QuoteCls Stack[bashQuoteStackMax];
 	const CharacterSet &setParamStart;
-	QuoteStackCls(const CharacterSet &setParamStart_) noexcept : setParamStart{setParamStart_} {}
+	explicit QuoteStackCls(const CharacterSet &setParamStart_) noexcept : setParamStart{setParamStart_} {}
 	[[nodiscard]] bool Empty() const noexcept {
 		return Current.Up == '\0';
 	}
@@ -296,7 +298,7 @@ public:
 		}
 	}
 	void Push(int u, QuoteStyle s, int outer, CmdState state) noexcept {
-		if (Depth >= BASH_QUOTE_STACK_MAX) {
+		if (Depth >= bashQuoteStackMax) {
 			return;
 		}
 		Stack[Depth] = Current;
@@ -492,6 +494,7 @@ public:
 		bashStruct.Set("if elif fi while until else then do done esac eval");
 		bashStruct_in.Set("for case select");
 		testOperator.Set("eq ge gt le lt ne ef nt ot");
+		SetOptionSet(&osBash);
 	}
 	void SCI_METHOD Release() override {
 		delete this;
@@ -499,29 +502,10 @@ public:
 	int SCI_METHOD Version() const override {
 		return lvRelease5;
 	}
-	const char * SCI_METHOD PropertyNames() override {
-		return osBash.PropertyNames();
-	}
-	int SCI_METHOD PropertyType(const char* name) override {
-		return osBash.PropertyType(name);
-	}
-	const char * SCI_METHOD DescribeProperty(const char *name) override {
-		return osBash.DescribeProperty(name);
-	}
 	Sci_Position SCI_METHOD PropertySet(const char *key, const char *val) override;
-	const char * SCI_METHOD PropertyGet(const char* key) override {
-		return osBash.PropertyGet(key);
-	}
-	const char * SCI_METHOD DescribeWordListSets() override {
-		return osBash.DescribeWordListSets();
-	}
 	Sci_Position SCI_METHOD WordListSet(int n, const char *wl) override;
 	void SCI_METHOD Lex(Sci_PositionU startPos, Sci_Position length, int initStyle, IDocument *pAccess) override;
 	void SCI_METHOD Fold(Sci_PositionU startPos_, Sci_Position length, int initStyle, IDocument *pAccess) override;
-
-	void * SCI_METHOD PrivateCall(int, void *) override {
-		return nullptr;
-	}
 
 	int SCI_METHOD AllocateSubStyles(int styleBase, int numberStyles) override {
 		return subStyles.Allocate(styleBase, numberStyles);
@@ -552,9 +536,9 @@ public:
 		return styleSubable;
 	}
 
-	bool IsTestOperator(const char *s, const CharacterSet &setSingleCharOp) const noexcept {
-		return (s[2] == '\0' && setSingleCharOp.Contains(s[1]))
-			|| testOperator.InList(s + 1);
+	[[nodiscard]] bool IsTestOperator(std::string_view s, const CharacterSet &setSingleCharOp) const noexcept {
+		return (s.length() == 2 && setSingleCharOp.Contains(s[1]))
+			|| testOperator.InList(s.substr(1));
 	}
 
 	static ILexer5 *LexerFactoryBash() {
@@ -611,8 +595,9 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 		bool Quoted = false;		// true if Quote in ('\'','"','`')
 		bool Escaped = false;		// backslash in delimiter, common in configure script
 		bool Indent = false;		// indented delimiter (for <<-)
+		int BackslashCount = 0;
 		int DelimiterLength = 0;	// strlen(Delimiter)
-		char Delimiter[HERE_DELIM_MAX]{};	// the Delimiter
+		char Delimiter[hereDelimMax]{};	// the Delimiter
 		HereDocCls() noexcept = default;
 		void Append(int ch) {
 			Delimiter[DelimiterLength++] = static_cast<char>(ch);
@@ -689,23 +674,20 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 			case SCE_SH_WORD:
 				// "." never used in Bash variable names but used in file names
 				if (!setWord.Contains(sc.ch) || sc.Match('+', '=') || sc.Match('.', '.')) {
-					char s[500];
-					sc.GetCurrent(s, sizeof(s));
+					const std::string_view identifier = sc.CurrentView();
 					int identifierStyle = SCE_SH_IDENTIFIER | insideCommand;
-					const int subStyle = classifierIdentifiers.ValueFor(s);
+					const int subStyle = classifierIdentifiers.ValueFor(identifier);
 					if (subStyle >= 0) {
 						identifierStyle = subStyle | insideCommand;
 					}
 					// allow keywords ending in a whitespace, meta character or command delimiter
-					char s2[10];
-					s2[0] = static_cast<char>(sc.ch);
-					s2[1] = '\0';
+					const char s2[]{ static_cast<char>(sc.ch), '\0' };
 					const bool keywordEnds = IsASpace(sc.ch) || setMetaCharacter.Contains(sc.ch) || cmdDelimiter.InList(s2);
 					// 'in' or 'do' may be construct keywords
 					if (cmdState == CmdState::Word) {
-						if (strcmp(s, "in") == 0 && keywordEnds)
+						if (identifier == "in" && keywordEnds)
 							cmdStateNew = CmdState::Body;
-						else if (strcmp(s, "do") == 0 && keywordEnds)
+						else if (identifier == "do" && keywordEnds)
 							cmdStateNew = CmdState::Start;
 						else
 							sc.ChangeState(identifierStyle);
@@ -713,35 +695,36 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 						break;
 					}
 					// a 'test' keyword starts a test expression
-					if (strcmp(s, "test") == 0) {
+					if (identifier == "test") {
 						if (cmdState == CmdState::Start && keywordEnds) {
 							cmdStateNew = CmdState::Test;
-						} else
+						} else {
 							sc.ChangeState(identifierStyle);
+						}
 					}
 					// detect bash construct keywords
-					else if (bashStruct.InList(s)) {
+					else if (bashStruct.InList(identifier)) {
 						if (cmdState == CmdState::Start && keywordEnds)
 							cmdStateNew = CmdState::Start;
 						else
 							sc.ChangeState(identifierStyle);
 					}
 					// 'for'|'case'|'select' needs 'in'|'do' to be highlighted later
-					else if (bashStruct_in.InList(s)) {
+					else if (bashStruct_in.InList(identifier)) {
 						if (cmdState == CmdState::Start && keywordEnds)
 							cmdStateNew = CmdState::Word;
 						else
 							sc.ChangeState(identifierStyle);
 					}
 					// disambiguate option items and file test operators
-					else if (s[0] == '-') {
+					else if (identifier.starts_with('-')) {
 						if (!AnyOf(cmdState, CmdState::Test, CmdState::SingleBracket, CmdState::DoubleBracket)
-							  || !keywordEnds || !IsTestOperator(s, setSingleCharOp))
+							  || !keywordEnds || !IsTestOperator(identifier, setSingleCharOp))
 							sc.ChangeState(identifierStyle);
 					}
 					// disambiguate keywords and identifiers
 					else if (cmdState != CmdState::Start
-						  || !(keywords.InList(s) && keywordEnds)) {
+						  || !(keywords.InList(identifier) && keywordEnds)) {
 						sc.ChangeState(identifierStyle);
 					}
 					sc.SetState(SCE_SH_DEFAULT | insideCommand);
@@ -750,9 +733,8 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 			case SCE_SH_IDENTIFIER:
 				if (!setWord.Contains(sc.ch) ||
 					  (cmdState == CmdState::Arithmetic && !setWordStart.Contains(sc.ch))) {
-					char s[500];
-					sc.GetCurrent(s, sizeof(s));
-					const int subStyle = classifierIdentifiers.ValueFor(s);
+					const std::string_view identifier = sc.CurrentView();
+					const int subStyle = classifierIdentifiers.ValueFor(identifier);
 					if (subStyle >= 0) {
 						sc.ChangeState(subStyle | insideCommand);
 					}
@@ -761,33 +743,33 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 				break;
 			case SCE_SH_NUMBER:
 				digit = translateBashDigit(sc.ch);
-				if (numBase == BASH_BASE_DECIMAL) {
+				if (numBase == bashBaseDecimal) {
 					if (sc.ch == '#') {
-						char s[10];
-						sc.GetCurrent(s, sizeof(s));
-						numBase = getBashNumberBase(s);
-						if (numBase != BASH_BASE_ERROR)
+						const std::string_view number = sc.CurrentView();
+						numBase = getBashNumberBase(number);
+						if (numBase != bashBaseError)
 							break;
-					} else if (IsADigit(sc.ch))
+					} else if (IsADigit(sc.ch)) {
 						break;
-				} else if (numBase == BASH_BASE_HEX) {
+					}
+				} else if (numBase == bashBaseHex) {
 					if (IsADigit(sc.ch, 16))
 						break;
 #ifdef PEDANTIC_OCTAL
-				} else if (numBase == BASH_BASE_OCTAL ||
-						   numBase == BASH_BASE_OCTAL_ERROR) {
+				} else if (numBase == bashBaseOctal ||
+						   numBase == bashBaseOctalError) {
 					if (digit <= 7)
 						break;
 					if (digit <= 9) {
-						numBase = BASH_BASE_OCTAL_ERROR;
+						numBase = bashBaseOctalError;
 						break;
 					}
 #endif
-				} else if (numBase == BASH_BASE_ERROR) {
+				} else if (numBase == bashBaseError) {
 					if (digit <= 9)
 						break;
 				} else {	// DD#DDDD number style handling
-					if (digit != BASH_BASE_ERROR) {
+					if (digit != bashBaseError) {
 						if (numBase <= 36) {
 							// case-insensitive if base<=36
 							if (digit >= 36) digit -= 26;
@@ -795,15 +777,15 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 						if (digit < numBase)
 							break;
 						if (digit <= 9) {
-							numBase = BASH_BASE_ERROR;
+							numBase = bashBaseError;
 							break;
 						}
 					}
 				}
 				// fallthrough when number is at an end or error
-				if (numBase == BASH_BASE_ERROR
+				if (numBase == bashBaseError
 #ifdef PEDANTIC_OCTAL
-					|| numBase == BASH_BASE_OCTAL_ERROR
+					|| numBase == bashBaseOctalError
 #endif
 				) {
 					sc.ChangeState(SCE_SH_ERROR | insideCommand);
@@ -831,6 +813,7 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 					HereDoc.Quote = sc.chNext;
 					HereDoc.Quoted = false;
 					HereDoc.Escaped = false;
+					HereDoc.BackslashCount = 0;
 					HereDoc.DelimiterLength = 0;
 					HereDoc.Delimiter[HereDoc.DelimiterLength] = '\0';
 					if (sc.chNext == '\'' || sc.chNext == '\"') {	// a quoted here-doc delimiter (' or ")
@@ -858,25 +841,24 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 				} else if (HereDoc.State == 1) { // collect the delimiter
 					// * if single quoted, there's no escape
 					// * if double quoted, there are \\ and \" escapes
-					if ((HereDoc.Quote == '\'' && sc.ch != HereDoc.Quote) ||
-					    (HereDoc.Quoted && sc.ch != HereDoc.Quote && sc.ch != '\\') ||
-					    (HereDoc.Quote != '\'' && sc.chPrev == '\\') ||
-					    (setHereDoc2.Contains(sc.ch))) {
-						HereDoc.Append(sc.ch);
-					} else if (HereDoc.Quoted && sc.ch == HereDoc.Quote) {	// closing quote => end of delimiter
-						sc.ForwardSetState(SCE_SH_DEFAULT);
-					} else if (sc.ch == '\\') {
+					if (HereDoc.Quoted && sc.ch == HereDoc.Quote && (HereDoc.BackslashCount & 1) == 0) { // closing quote => end of delimiter
+						sc.ForwardSetState(SCE_SH_DEFAULT | insideCommand);
+					} else if (sc.ch == '\\' && HereDoc.Quote != '\'') {
 						HereDoc.Escaped = true;
-						if (HereDoc.Quoted && sc.chNext != HereDoc.Quote && sc.chNext != '\\') {
+						HereDoc.BackslashCount += 1;
+						if ((HereDoc.BackslashCount & 1) == 0 || (HereDoc.Quoted && !AnyOf(sc.chNext, '\"', '\\'))) {
 							// in quoted prefixes only \ and the quote eat the escape
 							HereDoc.Append(sc.ch);
 						} else {
 							// skip escape prefix
 						}
-					} else if (!HereDoc.Quoted) {
+					} else if (HereDoc.Quoted || setHereDoc2.Contains(sc.ch) || (IsAGraphic(sc.ch) && (HereDoc.BackslashCount & 1) != 0)) {
+						HereDoc.BackslashCount = 0;
+						HereDoc.Append(sc.ch);
+					} else {
 						sc.SetState(SCE_SH_DEFAULT | insideCommand);
 					}
-					if (HereDoc.DelimiterLength >= HERE_DELIM_MAX - 1) {	// force blowup
+					if (HereDoc.DelimiterLength >= hereDelimMax - 1) {	// force blowup
 						sc.SetState(SCE_SH_ERROR | insideCommand);
 						HereDoc.State = 0;
 					}
@@ -884,9 +866,8 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 				break;
 			case SCE_SH_SCALAR:	// variable names
 				if (!setParam.Contains(sc.ch)) {
-					char s[500];
-					sc.GetCurrent(s, sizeof(s));
-					const int subStyle = classifierScalars.ValueFor(&s[1]); // skip the $
+					const std::string_view identifier = sc.CurrentView();
+					const int subStyle = classifierScalars.ValueFor(identifier.substr(1)); // skip the $
 					if (subStyle >= 0) {
 						sc.ChangeState(subStyle | insideCommand);
 					}
@@ -1030,14 +1011,14 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 				QuoteStack.Escape(sc);
 			} else if (IsADigit(sc.ch)) {
 				sc.SetState(SCE_SH_NUMBER | insideCommand);
-				numBase = BASH_BASE_DECIMAL;
+				numBase = bashBaseDecimal;
 				if (sc.ch == '0') {	// hex,octal
 					if (sc.chNext == 'x' || sc.chNext == 'X') {
-						numBase = BASH_BASE_HEX;
+						numBase = bashBaseHex;
 						sc.Forward();
 					} else if (IsADigit(sc.chNext)) {
 #ifdef PEDANTIC_OCTAL
-						numBase = BASH_BASE_OCTAL;
+						numBase = bashBaseOctal;
 #endif
 					}
 				}
@@ -1139,18 +1120,18 @@ void SCI_METHOD LexerBash::Lex(Sci_PositionU startPos, Sci_Position length, int 
 				}
 				// handle command delimiters in command Start|Body|Word state, also Test if 'test' or '[]'
 				if (cmdState < CmdState::DoubleBracket) {
-					char s[10];
-					s[0] = static_cast<char>(sc.ch);
+					char delimiter[10]{};
+					delimiter[0] = static_cast<char>(sc.ch);
 					if (setBashOperator.Contains(sc.chNext)) {
-						s[1] = static_cast<char>(sc.chNext);
-						s[2] = '\0';
-						isCmdDelim = cmdDelimiter.InList(s);
+						delimiter[1] = static_cast<char>(sc.chNext);
+						delimiter[2] = '\0';
+						isCmdDelim = cmdDelimiter.InList(delimiter);
 						if (isCmdDelim)
 							sc.Forward();
 					}
 					if (!isCmdDelim) {
-						s[1] = '\0';
-						isCmdDelim = cmdDelimiter.InList(s);
+						delimiter[1] = '\0';
+						isCmdDelim = cmdDelimiter.InList(delimiter);
 					}
 					if (isCmdDelim) {
 						cmdState = CmdState::Delimiter;
@@ -1204,8 +1185,7 @@ void SCI_METHOD LexerBash::Fold(Sci_PositionU startPos_, Sci_Position length, in
 	char chNext = styler[startPos];
 	int styleNext = MaskCommand(styler.StyleIndexAt(startPos));
 	int style = MaskCommand(initStyle);
-	char word[8] = { '\0' }; // we're not interested in long words anyway
-	size_t wordlen = 0;
+	Sci_Position wordlen = 0;
 	for (Sci_Position i = startPos; i < endPos; i++) {
 		const char ch = chNext;
 		chNext = styler.SafeGetCharAt(i + 1);
@@ -1226,10 +1206,9 @@ void SCI_METHOD LexerBash::Fold(Sci_PositionU startPos_, Sci_Position length, in
 
 		switch (style) {
 		case SCE_SH_WORD:
-			if ((wordlen + 1) < sizeof(word))
-				word[wordlen++] = ch;
+			wordlen++;
 			if (styleNext != style) {
-				word[wordlen] = '\0';
+				const std::string_view word = styler.RangeView(i - wordlen + 1, i + 1);
 				wordlen = 0;
 				if (InList(word, {"if", "case", "do"})) {
 					levelCurrent++;
@@ -1267,14 +1246,9 @@ void SCI_METHOD LexerBash::Fold(Sci_PositionU startPos_, Sci_Position length, in
 		}
 
 		if (atEOL) {
-			int lev = levelPrev;
-			if (visibleChars == 0 && options.foldCompact)
-				lev |= SC_FOLDLEVELWHITEFLAG;
-			if ((levelCurrent > levelPrev) && (visibleChars > 0))
-				lev |= SC_FOLDLEVELHEADERFLAG;
-			if (lev != styler.LevelAt(lineCurrent)) {
-				styler.SetLevel(lineCurrent, lev);
-			}
+			const int lev = levelPrev |
+				FoldLevelFlags(levelPrev, levelCurrent, visibleChars == 0 && options.foldCompact, visibleChars > 0);
+			styler.SetLevelIfDifferent(lineCurrent, lev);
 			lineCurrent++;
 			levelPrev = levelCurrent;
 			visibleChars = 0;
@@ -1287,4 +1261,4 @@ void SCI_METHOD LexerBash::Fold(Sci_PositionU startPos_, Sci_Position length, in
 	styler.SetLevel(lineCurrent, levelPrev | flagsNext);
 }
 
-LexerModule lmBash(SCLEX_BASH, LexerBash::LexerFactoryBash, "bash", bashWordListDesc);
+extern const LexerModule lmBash(SCLEX_BASH, LexerBash::LexerFactoryBash, "bash", bashWordListDesc);

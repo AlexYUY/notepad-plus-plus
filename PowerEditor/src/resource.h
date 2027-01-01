@@ -1,5 +1,5 @@
 // This file is part of Notepad++ project
-// Copyright (C)2023 Don HO <don.h@free.fr>
+// Copyright (C)2026 Don HO <don.h@free.fr>
 
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -16,19 +16,22 @@
 
 #pragma once
 
-//
-// Notepad++ version: begin
-//
-#define NOTEPAD_PLUS_VERSION L"Notepad++ v8.6.9"
+
+//************ Notepad++ version **************************
+
+#define NOTEPAD_PLUS_VERSION L"Notepad++ v8.9.9.1"
 
 // should be X.Y : ie. if VERSION_DIGITALVALUE == 4, 7, 1, 0 , then X = 4, Y = 71
 // ex : #define VERSION_VALUE L"5.63\0"
-#define VERSION_INTERNAL_VALUE L"8.69\0"
+#define VERSION_INTERNAL_VALUE L"8.991\0"
 
-#define VERSION_PRODUCT_VALUE L"8.6.9\0"
-#define VERSION_DIGITALVALUE 8, 6, 9, 0
+#define VERSION_PRODUCT_VALUE L"8.9.9.1\0"
+#define VERSION_DIGITALVALUE 8, 9, 9, 1
 
-// Notepad++ version: end
+//**********************************************************
+
+#define INFO_URL L"https://notepad-plus-plus.org/update/getDownloadUrl.php"
+#define FORCED_DOWNLOAD_DOMAIN L"https://github.com/notepad-plus-plus/notepad-plus-plus/"
 
 
 #ifndef IDC_STATIC
@@ -42,8 +45,9 @@
 //#define IDI_JESUISCHARLIE        102
 //#define IDI_GILETJAUNE           102
 //#define IDI_SAMESEXMARRIAGE      102
-#define IDI_TAIWANSSOVEREIGNTY     105
-#define IDI_TAIWANSSOVEREIGNTY_DM  106
+//#define IDI_TAIWANSSOVEREIGNTY     105
+//#define IDI_TAIWANSSOVEREIGNTY_DM  106
+//#define IDI_WITHUKRAINE            105
 #define IDR_RT_MANIFEST            103
 #define IDI_ICONABSENT             104
 
@@ -265,7 +269,9 @@
 #define IDI_UNSAVED_DM_ICON      510
 #define IDI_MONITORING_DM_ICON   511
 #define IDI_READONLY_DM_ICON     512
-
+#define IDI_READONLYSYS_ICON     513
+#define IDI_READONLYSYS_DM_ICON  514
+#define IDI_READONLYSYS_ALT_ICON 515
 
 #define IDI_PROJECT_WORKSPACE          601
 #define IDI_PROJECT_WORKSPACEDIRTY     602
@@ -276,28 +282,57 @@
 #define IDI_PROJECT_FILEINVALID        607
 #define IDI_FB_ROOTOPEN                608
 #define IDI_FB_ROOTCLOSE               609
-#define IDI_FB_SELECTCURRENTFILE       610
-#define IDI_FB_FOLDALL                 611
-#define IDI_FB_EXPANDALL               612
-#define IDI_FB_SELECTCURRENTFILE_DM    613
-#define IDI_FB_FOLDALL_DM              614
-#define IDI_FB_EXPANDALL_DM            615
+
+#define IDI_PROJECT_WORKSPACE_DM       611
+#define IDI_PROJECT_WORKSPACEDIRTY_DM  612
+#define IDI_PROJECT_PROJECT_DM         613
+#define IDI_PROJECT_FOLDEROPEN_DM      614
+#define IDI_PROJECT_FOLDERCLOSE_DM     615
+#define IDI_PROJECT_FILE_DM            616
+#define IDI_PROJECT_FILEINVALID_DM     617
+#define IDI_FB_ROOTOPEN_DM             618
+#define IDI_FB_ROOTCLOSE_DM            619
+
+#define IDI_PROJECT_WORKSPACE2         621
+#define IDI_PROJECT_WORKSPACEDIRTY2    622
+#define IDI_PROJECT_PROJECT2           623
+#define IDI_PROJECT_FOLDEROPEN2        624
+#define IDI_PROJECT_FOLDERCLOSE2       625
+#define IDI_PROJECT_FILE2              626
+#define IDI_PROJECT_FILEINVALID2       627
+#define IDI_FB_ROOTOPEN2               628
+#define IDI_FB_ROOTCLOSE2              629
+
+#define IDI_FB_SELECTCURRENTFILE       630
+#define IDI_FB_FOLDALL                 631
+#define IDI_FB_EXPANDALL               632
+#define IDI_FB_SELECTCURRENTFILE_DM    633
+#define IDI_FB_FOLDALL_DM              634
+#define IDI_FB_EXPANDALL_DM            635
 
 #define IDI_FUNCLIST_ROOT              IDI_PROJECT_FILE // using same file
-#define IDI_FUNCLIST_NODE              621
-#define IDI_FUNCLIST_LEAF              622
+#define IDI_FUNCLIST_NODE              641
+#define IDI_FUNCLIST_LEAF              642
 
-#define IDI_FUNCLIST_SORTBUTTON              631
-#define IDI_FUNCLIST_RELOADBUTTON            632
-#define IDI_FUNCLIST_PREFERENCEBUTTON        633
-#define IDI_FUNCLIST_SORTBUTTON_DM           634
-#define IDI_FUNCLIST_RELOADBUTTON_DM         635
-#define IDI_FUNCLIST_PREFERENCEBUTTON_DM     636
+#define IDI_FUNCLIST_ROOT_DM           IDI_PROJECT_FILE_DM // using same file
+#define IDI_FUNCLIST_NODE_DM           644
+#define IDI_FUNCLIST_LEAF_DM           645
+
+#define IDI_FUNCLIST_ROOT2             IDI_PROJECT_FILE2 // using same file
+#define IDI_FUNCLIST_NODE2             647
+#define IDI_FUNCLIST_LEAF2             648
+
+#define IDI_FUNCLIST_SORTBUTTON              651
+#define IDI_FUNCLIST_RELOADBUTTON            652
+#define IDI_FUNCLIST_PREFERENCEBUTTON        653
+#define IDI_FUNCLIST_SORTBUTTON_DM           654
+#define IDI_FUNCLIST_RELOADBUTTON_DM         655
+#define IDI_FUNCLIST_PREFERENCEBUTTON_DM     656
 
 
 
 
-#define IDI_GET_INFO_FROM_TOOLTIP               641
+#define IDI_GET_INFO_FROM_TOOLTIP               661
 
 
 
@@ -310,71 +345,90 @@
 
 #define IDC_MACRO_RECORDING 1408
 
-#define IDR_SAVEALL            1500
-#define IDR_CLOSEFILE          1501
-#define IDR_CLOSEALL           1502
-#define IDR_FIND               1503
-#define IDR_REPLACE            1504
-#define IDR_ZOOMIN             1505
-#define IDR_ZOOMOUT            1506
-#define IDR_WRAP               1507
-#define IDR_INVISIBLECHAR      1508
-#define IDR_INDENTGUIDE        1509
-#define IDR_SHOWPANNEL         1510
-#define IDR_STARTRECORD        1511
-#define IDR_STOPRECORD         1512
-#define IDR_PLAYRECORD         1513
-#define IDR_SAVERECORD         1514
-#define IDR_SYNCV              1515
-#define IDR_SYNCH              1516
-#define IDR_FILENEW            1517
-#define IDR_FILEOPEN           1518
-#define IDR_FILESAVE           1519
-#define IDR_PRINT              1520
-#define IDR_CUT                1521
-#define IDR_COPY               1522
-#define IDR_PASTE              1523
-#define IDR_UNDO               1524
-#define IDR_REDO               1525
-#define IDR_M_PLAYRECORD       1526
-#define IDR_DOCMAP             1527
-#define IDR_FUNC_LIST          1528
-#define IDR_FILEBROWSER        1529
-#define IDR_CLOSETAB           1530
-#define IDR_CLOSETAB_INACT     1531
-#define IDR_CLOSETAB_HOVER     1532
-#define IDR_CLOSETAB_PUSH      1533
-#define IDR_FUNC_LIST_ICO      1534
-#define IDR_DOCMAP_ICO         1535
-#define IDR_PROJECTPANEL_ICO   1536
-#define IDR_CLIPBOARDPANEL_ICO 1537
-#define IDR_ASCIIPANEL_ICO     1538
-#define IDR_DOCSWITCHER_ICO    1539
-#define IDR_FILEBROWSER_ICO    1540
-#define IDR_FILEMONITORING     1541
-#define IDR_CLOSETAB_DM        1542
-#define IDR_CLOSETAB_INACT_DM  1543
-#define IDR_CLOSETAB_HOVER_DM  1544
-#define IDR_CLOSETAB_PUSH_DM   1545
-#define IDR_DOCLIST            1546
-#define IDR_DOCLIST_ICO        1547
+#define IDR_SAVEALL                 1500
+#define IDR_CLOSEFILE               1501
+#define IDR_CLOSEALL                1502
+#define IDR_FIND                    1503
+#define IDR_REPLACE                 1504
+#define IDR_ZOOMIN                  1505
+#define IDR_ZOOMOUT                 1506
+#define IDR_WRAP                    1507
+#define IDR_INVISIBLECHAR           1508
+#define IDR_INDENTGUIDE             1509
+#define IDR_SHOWPANNEL              1510
+#define IDR_STARTRECORD             1511
+#define IDR_STOPRECORD              1512
+#define IDR_PLAYRECORD              1513
+#define IDR_SAVERECORD              1514
+#define IDR_SYNCV                   1515
+#define IDR_SYNCH                   1516
+#define IDR_FILENEW                 1517
+#define IDR_FILEOPEN                1518
+#define IDR_FILESAVE                1519
+#define IDR_PRINT                   1520
+#define IDR_CUT                     1521
+#define IDR_COPY                    1522
+#define IDR_PASTE                   1523
+#define IDR_UNDO                    1524
+#define IDR_REDO                    1525
+#define IDR_M_PLAYRECORD            1526
+#define IDR_DOCMAP                  1527
+#define IDR_FUNC_LIST               1528
+#define IDR_FILEBROWSER             1529
+#define IDR_CLOSETAB                1530
+#define IDR_CLOSETAB_INACT          1531
+#define IDR_CLOSETAB_INACT_EMPTY    1532
+#define IDR_CLOSETAB_HOVERIN        1533
+#define IDR_CLOSETAB_HOVERONTAB     1534
+#define IDR_CLOSETAB_PUSH           1535
+#define IDR_FUNC_LIST_ICO           1536
+#define IDR_DOCMAP_ICO              1537
+#define IDR_PROJECTPANEL_ICO        1538
+#define IDR_CLIPBOARDPANEL_ICO      1539
+#define IDR_ASCIIPANEL_ICO          1540
+#define IDR_DOCSWITCHER_ICO         1541
+#define IDR_FILEBROWSER_ICO         1542
+#define IDR_FILEMONITORING          1543
+#define IDR_CLOSETAB_DM             1544
+#define IDR_CLOSETAB_INACT_DM       1545
+#define IDR_CLOSETAB_INACT_EMPTY_DM 1546
+#define IDR_CLOSETAB_HOVERIN_DM     1547
+#define IDR_CLOSETAB_HOVERONTAB_DM  1548
+#define IDR_CLOSETAB_PUSH_DM        1549
+#define IDR_DOCLIST                 1550
+#define IDR_DOCLIST_ICO             1551
 
-#define IDR_FILEBROWSER_ICO2      1550
-#define IDR_FILEBROWSER_ICO_DM    1551
-#define IDR_FUNC_LIST_ICO2        1552
-#define IDR_FUNC_LIST_ICO_DM      1553
-#define IDR_DOCMAP_ICO2           1554
-#define IDR_DOCMAP_ICO_DM         1555
-#define IDR_DOCLIST_ICO2          1556
-#define IDR_DOCLIST_ICO_DM        1557
-#define IDR_PROJECTPANEL_ICO2     1558
-#define IDR_PROJECTPANEL_ICO_DM   1559
-#define IDR_CLIPBOARDPANEL_ICO2   1560
-#define IDR_CLIPBOARDPANEL_ICO_DM 1561
-#define IDR_ASCIIPANEL_ICO2       1562
-#define IDR_ASCIIPANEL_ICO_DM     1563
-#define IDR_FIND_RESULT_ICO2      1564
-#define IDR_FIND_RESULT_ICO_DM    1565
+#define IDR_FILEBROWSER_ICO2        1552
+#define IDR_FILEBROWSER_ICO_DM      1553
+#define IDR_FUNC_LIST_ICO2          1554
+#define IDR_FUNC_LIST_ICO_DM        1555
+#define IDR_DOCMAP_ICO2             1556
+#define IDR_DOCMAP_ICO_DM           1557
+#define IDR_DOCLIST_ICO2            1558
+#define IDR_DOCLIST_ICO_DM          1559
+#define IDR_PROJECTPANEL_ICO2       1560
+#define IDR_PROJECTPANEL_ICO_DM     1561
+#define IDR_CLIPBOARDPANEL_ICO2     1562
+#define IDR_CLIPBOARDPANEL_ICO_DM   1563
+#define IDR_ASCIIPANEL_ICO2         1564
+#define IDR_ASCIIPANEL_ICO_DM       1565
+#define IDR_FIND_RESULT_ICO2        1566
+#define IDR_FIND_RESULT_ICO_DM      1567
+
+#define IDR_PINTAB                  1568
+#define IDR_PINTAB_INACT            1569
+#define IDR_PINTAB_INACT_EMPTY      1570
+#define IDR_PINTAB_HOVERIN          1571
+#define IDR_PINTAB_HOVERONTAB       1572
+#define IDR_PINTAB_PINNED           1573
+#define IDR_PINTAB_PINNEDHOVERIN    1574
+#define IDR_PINTAB_DM               1575
+#define IDR_PINTAB_INACT_DM         1576
+#define IDR_PINTAB_INACT_EMPTY_DM   1577
+#define IDR_PINTAB_HOVERIN_DM       1578
+#define IDR_PINTAB_HOVERONTAB_DM    1579
+#define IDR_PINTAB_PINNED_DM        1580
+#define IDR_PINTAB_PINNEDHOVERIN_DM 1581
 
 #define ID_MACRO                           20000
 //                                     O     .
@@ -501,11 +555,18 @@
 #define IDC_DEBUGINFO_EDIT 1751
 #define IDC_DEBUGINFO_COPYLINK 1752
 
+#define IDD_COMMANDLINEARGSBOX 1755
+#define IDC_COMMANDLINEARGS_EDIT 1756
+
 #define IDD_DOSAVEORNOTBOX  1760
 #define IDC_DOSAVEORNOTTEXT 1761
 
 #define IDD_DOSAVEALLBOX    1765
 #define IDC_DOSAVEALLTEXT   1766
+
+#define IDD_NETWORKPATHWARNINGBOX       1770
+#define IDC_NETWORKPATHWARNINGTEXT      1771
+#define IDC_BUTTON_SERVERWHITELIST_NOTE 1772
 
 //#define IDD_USER_DEFINE_BOX       1800
 //#define IDD_RUN_DLG               1900
@@ -514,7 +575,7 @@
 
 #define IDD_GOLINE        2000
 #define ID_GOLINE_EDIT    (IDD_GOLINE + 1)
-#define ID_CURRLINE        (IDD_GOLINE + 2)
+#define ID_CURRLINE_EDIT   (IDD_GOLINE + 2)
 #define ID_LASTLINE        (IDD_GOLINE + 3)
 #define ID_URHERE_STATIC           (IDD_GOLINE + 4)
 #define ID_UGO_STATIC                 (IDD_GOLINE + 5)
@@ -614,14 +675,14 @@
 	#define NPPM_INTERNAL_UPDATETITLEBAR                (NOTEPADPLUS_USER_INTERNAL + 23)
 	#define NPPM_INTERNAL_CANCEL_FIND_IN_FILES          (NOTEPADPLUS_USER_INTERNAL + 24)
 	#define NPPM_INTERNAL_RELOADNATIVELANG              (NOTEPADPLUS_USER_INTERNAL + 25)
-	#define NPPM_INTERNAL_PLUGINSHORTCUTMOTIFIED        (NOTEPADPLUS_USER_INTERNAL + 26)
+	#define NPPM_INTERNAL_PLUGINSHORTCUTMODIFIED        (NOTEPADPLUS_USER_INTERNAL + 26)
 	#define NPPM_INTERNAL_SCINTILLAFINDERCLEARALL       (NOTEPADPLUS_USER_INTERNAL + 27)
 	#define NPPM_INTERNAL_CHANGETABBARICONSET           (NOTEPADPLUS_USER_INTERNAL + 28)
 	#define NPPM_INTERNAL_SET_TAB_SETTINGS              (NOTEPADPLUS_USER_INTERNAL + 29)
-	//#define NPPM_INTERNAL_SETTING_TAB_SIZE            (NOTEPADPLUS_USER_INTERNAL + 30)
+	#define NPPM_INTERNAL_SETTOOLICONSSET               (NOTEPADPLUS_USER_INTERNAL + 30)
 	#define NPPM_INTERNAL_RELOADSTYLERS                 (NOTEPADPLUS_USER_INTERNAL + 31)
 	#define NPPM_INTERNAL_DOCORDERCHANGED               (NOTEPADPLUS_USER_INTERNAL + 32)
-	#define NPPM_INTERNAL_SETMULTISELCTION              (NOTEPADPLUS_USER_INTERNAL + 33)
+	#define NPPM_INTERNAL_SETMULTISELECTION             (NOTEPADPLUS_USER_INTERNAL + 33)
 	#define NPPM_INTERNAL_SCINTILLAFINDEROPENALL        (NOTEPADPLUS_USER_INTERNAL + 34)
 	#define NPPM_INTERNAL_RECENTFILELIST_UPDATE         (NOTEPADPLUS_USER_INTERNAL + 35)
 	#define NPPM_INTERNAL_RECENTFILELIST_SWITCH         (NOTEPADPLUS_USER_INTERNAL + 36)
@@ -659,7 +720,7 @@
 	#define NPPM_INTERNAL_CLEANSMARTHILITING            (NOTEPADPLUS_USER_INTERNAL + 68)
 	#define NPPM_INTERNAL_CLEANBRACEMATCH               (NOTEPADPLUS_USER_INTERNAL + 69)
 	#define NPPM_INTERNAL_WINDOWSSESSIONEXIT            (NOTEPADPLUS_USER_INTERNAL + 70)
-	#define NPPM_INTERNAL_RESTOREFROMTRAY               (NOTEPADPLUS_USER_INTERNAL + 71)
+	#define NPPM_INTERNAL_RESTOREFROMMINIMIZED          (NOTEPADPLUS_USER_INTERNAL + 71)
 	#define NPPM_INTERNAL_SETNPC                        (NOTEPADPLUS_USER_INTERNAL + 72)
 	#define NPPM_INTERNAL_NPCFORMCHANGED                (NOTEPADPLUS_USER_INTERNAL + 73)
 	#define NPPM_INTERNAL_NPCLAUNCHSTYLECONF            (NOTEPADPLUS_USER_INTERNAL + 74)
@@ -668,26 +729,48 @@
 	#define NPPM_INTERNAL_CHECKUNDOREDOSTATE            (NOTEPADPLUS_USER_INTERNAL + 77)
 	#define NPPM_INTERNAL_LINECUTCOPYWITHOUTSELECTION   (NOTEPADPLUS_USER_INTERNAL + 78)
 	#define NPPM_INTERNAL_DOCMODIFIEDBYREPLACEALL       (NOTEPADPLUS_USER_INTERNAL + 79)
+	#define NPPM_INTERNAL_DRAWTABBARPINBUTTON           (NOTEPADPLUS_USER_INTERNAL + 80)
+	#define NPPM_INTERNAL_DRAWTABBARCLOSEBUTTON         (NOTEPADPLUS_USER_INTERNAL + 81)
+	#define NPPM_INTERNAL_REFRESHTABBAR                 (NOTEPADPLUS_USER_INTERNAL + 82)
+	#define NPPM_INTERNAL_REDUCETABBAR                  (NOTEPADPLUS_USER_INTERNAL + 83)
+	#define NPPM_INTERNAL_CHANGESELECTTEXTFORGROUND     (NOTEPADPLUS_USER_INTERNAL + 84)
+	#define NPPM_INTERNAL_DRAWINACTIVETAB               (NOTEPADPLUS_USER_INTERNAL + 85)
+	#define NPPM_INTERNAL_DRAWTABTOPBAR                 (NOTEPADPLUS_USER_INTERNAL + 86)
+	#define NPPM_INTERNAL_FINDDLGHIGHLIGHT              (NOTEPADPLUS_USER_INTERNAL + 87)
+	#define NPPM_INTERNAL_VERTICALTABBAR                (NOTEPADPLUS_USER_INTERNAL + 88)
+	#define NPPM_INTERNAL_MULTILINETABBAR               (NOTEPADPLUS_USER_INTERNAL + 89)
+	#define NPPM_INTERNAL_TOOLBARREDUCE                 (NOTEPADPLUS_USER_INTERNAL + 90)
+	#define NPPM_INTERNAL_TOOLBARREDUCESET2             (NOTEPADPLUS_USER_INTERNAL + 91)
+	#define NPPM_INTERNAL_TOOLBARENLARGE                (NOTEPADPLUS_USER_INTERNAL + 92)
+	#define NPPM_INTERNAL_TOOLBARENLARGESET2            (NOTEPADPLUS_USER_INTERNAL + 93)
+	#define NPPM_INTERNAL_TOOLBARSTANDARD               (NOTEPADPLUS_USER_INTERNAL + 94)
+	#define NPPM_INTERNAL_LINENUMBER                    (NOTEPADPLUS_USER_INTERNAL + 95)
+	#define NPPM_INTERNAL_SYMBOLMARGIN                  (NOTEPADPLUS_USER_INTERNAL + 96)
+	#define NPPM_INTERNAL_HILITECURRENTLINE             (NOTEPADPLUS_USER_INTERNAL + 97)
+	#define NPPM_INTERNAL_FOLDSYMBOLSIMPLE              (NOTEPADPLUS_USER_INTERNAL + 98)
+	#define NPPM_INTERNAL_FOLDSYMBOLARROW               (NOTEPADPLUS_USER_INTERNAL + 99)
+	#define NPPM_INTERNAL_FOLDSYMBOLCIRCLE              (NOTEPADPLUS_USER_INTERNAL + 100)
+	#define NPPM_INTERNAL_FOLDSYMBOLBOX                 (NOTEPADPLUS_USER_INTERNAL + 101)
+	#define NPPM_INTERNAL_FOLDSYMBOLNONE                (NOTEPADPLUS_USER_INTERNAL + 102)
+	#define NPPM_INTERNAL_LWDEF                         (NOTEPADPLUS_USER_INTERNAL + 103)
+	#define NPPM_INTERNAL_LWALIGN                       (NOTEPADPLUS_USER_INTERNAL + 104)
+	#define NPPM_INTERNAL_LWINDENT                      (NOTEPADPLUS_USER_INTERNAL + 105)
+	#define NPPM_INTERNAL_CHECKDOCSTATUS                (NOTEPADPLUS_USER_INTERNAL + 106)
+	#define NPPM_INTERNAL_HIDEMENURIGHTSHORTCUTS        (NOTEPADPLUS_USER_INTERNAL + 107)
+	#define NPPM_INTERNAL_CHANGETOOLBARCOLORABLESTATE   (NOTEPADPLUS_USER_INTERNAL + 108)
+	#define NPPM_INTERNAL_SQLBACKSLASHESCAPE            (NOTEPADPLUS_USER_INTERNAL + 109)
+	#define NPPM_INTERNAL_TOOLBARICONSCHANGED           (NOTEPADPLUS_USER_INTERNAL + 110)
+	#define NPPM_INTERNAL_SETTING_TABCOMPACTLABELLEN    (NOTEPADPLUS_USER_INTERNAL + 111)
+	#define NPPM_INTERNAL_INVISIBLECHARSINFINDWHAT      (NOTEPADPLUS_USER_INTERNAL + 112)
+	#define NPPM_INTERNAL_DISABLESELECTEDTEXTDRAGDROP   (NOTEPADPLUS_USER_INTERNAL + 113)
+	#define NPPM_INTERNAL_INCSEARCHBARPOSITION          (NOTEPADPLUS_USER_INTERNAL + 114)
+	#define NPPM_INTERNAL_SAVESETTINGS                  (NOTEPADPLUS_USER_INTERNAL + 115) // This message is used to save settings, and the wParam is used to specify which settings to save. The lParam is not used.
+		#define SAVESETTINGS_PREFERENCES                0x01
+		#define SAVESETTINGS_UDL                        0x02
+
 
 // See Notepad_plus_msgs.h
-//#define NOTEPADPLUS_USER   (WM_USER + 1000)
-
-    //
-    // Used by Doc Monitor plugin
-    //
-	#define NPPM_INTERNAL_CHECKDOCSTATUS (NPPMSG + 53)
-    // VOID NPPM_CHECKDOCSTATUS(0, 0)
-    // check all opened documents status.
-    // If files are modified, then reloaod (with or without prompt, it depends on settings).
-    // if files are deleted, then prompt user to close the documents
-
-	#define NPPM_INTERNAL_ENABLECHECKDOCOPT (NPPMSG + 54)
-    // VOID NPPM_ENABLECHECKDOCOPT(OPT, 0)
-        // where OPT is :
-    	#define CHECKDOCOPT_NONE 0
-    	#define CHECKDOCOPT_UPDATESILENTLY 1
-    	#define CHECKDOCOPT_UPDATEGO2END 2
-
+//#define NPPMSG   (WM_USER + 1000)
 
 
 #define SCINTILLA_USER     (WM_USER + 2000)

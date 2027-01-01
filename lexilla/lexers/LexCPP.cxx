@@ -87,6 +87,16 @@ bool followsReturnKeyword(const StyleContext &sc, LexAccessor &styler) {
 	return !*s;
 }
 
+bool CheckRegexClosed(StyleContext &sc) {
+	const Sci_Position length = sc.lineEnd - sc.currentPos;
+	for (Sci_Position pos = 1; pos < length; pos++) {
+		if (sc.GetRelativeChar(pos) == '/') {
+			return true;
+		}
+	}
+	return false;
+}
+
 constexpr bool IsOperatorOrSpace(int ch) noexcept {
 	return isoperator(ch) || IsASpace(ch);
 }
@@ -119,9 +129,9 @@ struct BracketPair {
 };
 
 BracketPair FindBracketPair(Tokens &tokens) {
-	const Tokens::iterator itBracket = std::find(tokens.begin(), tokens.end(), "(");
+	const Tokens::iterator itBracket = std::ranges::find(tokens, "(");
 	if (itBracket != tokens.end()) {
-		size_t nest = 0;
+		ptrdiff_t nest = 0;
 		for (Tokens::iterator itTok = itBracket; itTok != tokens.end(); ++itTok) {
 			if (*itTok == "(") {
 				nest++;
@@ -170,14 +180,16 @@ public:
 		digitsLeft = 0;
 		outerState = state;
 		escapeSetValid = &setNoneNumeric;
+		constexpr int lengthU = 9;
+		constexpr int lengthxu = 5;
 		if (nextChar == 'U') {
-			digitsLeft = 9;
+			digitsLeft = lengthU;
 			escapeSetValid = &setHexDigits;
 		} else if (nextChar == 'u') {
-			digitsLeft = 5;
+			digitsLeft = lengthxu;
 			escapeSetValid = &setHexDigits;
 		} else if (nextChar == 'x') {
-			digitsLeft = 5;
+			digitsLeft = lengthxu;
 			escapeSetValid = &setHexDigits;
 		} else if (setOctDigits.Contains(nextChar)) {
 			digitsLeft = 3;
@@ -224,6 +236,10 @@ constexpr bool IsStreamCommentStyle(int style) noexcept {
 		style == SCE_C_COMMENTDOC ||
 		style == SCE_C_COMMENTDOCKEYWORD ||
 		style == SCE_C_COMMENTDOCKEYWORDERROR;
+}
+
+constexpr bool IsStringStyle(int style) noexcept {
+	return AnyOf(style, SCE_C_STRING, SCE_C_CHARACTER, SCE_C_STRINGRAW);
 }
 
 struct PPDefinition {
@@ -388,6 +404,8 @@ constexpr Definition ParseDefine(std::string_view definition, std::string_view e
 struct OptionsCPP {
 	bool stylingWithinPreprocessor = false;
 	bool identifiersAllowDollars = true;
+	bool identifiersAllowHashes = false;
+	bool enablePreprocessor = true;
 	bool trackPreprocessor = true;
 	bool updatePreprocessor = true;
 	bool verbatimStringsAllowEscapes = false;
@@ -395,6 +413,8 @@ struct OptionsCPP {
 	bool hashquotedStrings = false;
 	BackQuotedString backQuotedStrings = BackQuotedString::None;
 	bool escapeSequence = false;
+	bool continuationOnlyStrings = false;
+	std::string digitSeparator = "'";
 	bool fold = false;
 	bool foldSyntaxBased = true;
 	bool foldComment = false;
@@ -429,6 +449,12 @@ struct OptionSetCPP : public OptionSet<OptionsCPP> {
 		DefineProperty("lexer.cpp.allow.dollars", &OptionsCPP::identifiersAllowDollars,
 			"Set to 0 to disallow the '$' character in identifiers with the cpp lexer.");
 
+		DefineProperty("lexer.cpp.allow.hashes", &OptionsCPP::identifiersAllowHashes,
+			"Set to 1 to allow the '#' character in identifiers.");
+
+		DefineProperty("lexer.cpp.enable.preprocessor", &OptionsCPP::enablePreprocessor,
+			"Set to 0 to disable recognition of preprocessor directives.");
+
 		DefineProperty("lexer.cpp.track.preprocessor", &OptionsCPP::trackPreprocessor,
 			"Set to 1 to interpret #if/#else/#endif to grey out code that is not active.");
 
@@ -452,6 +478,15 @@ struct OptionSetCPP : public OptionSet<OptionsCPP> {
 
 		DefineProperty("lexer.cpp.escape.sequence", &OptionsCPP::escapeSequence,
 			"Set to 1 to enable highlighting of escape sequences in strings");
+
+		DefineProperty("lexer.cpp.continuation.only.in.strings", &OptionsCPP::continuationOnlyStrings,
+			"Set to 1 to only handle line continuation inside string literals");
+
+		DefineProperty("lexer.cpp.digit.separator", &OptionsCPP::digitSeparator,
+			"Set which character may separate digits in numeric literals. "
+			"\"'\" (the default) allows separation with single quotes. "
+			"\"_\" allows separation with underscores. "
+			"\"\" disallows separating by any character.");
 
 		DefineProperty("fold", &OptionsCPP::fold);
 
@@ -496,7 +531,7 @@ struct OptionSetCPP : public OptionSet<OptionsCPP> {
 
 const char styleSubable[] = {SCE_C_IDENTIFIER, SCE_C_COMMENTDOCKEYWORD, 0};
 
-LexicalClass lexicalClasses[] = {
+const LexicalClass lexicalClasses[] = {
 	// Lexer Cpp SCLEX_CPP SCE_C_:
 	0, "SCE_C_DEFAULT", "default", "White space",
 	1, "SCE_C_COMMENT", "comment", "Comment: /* */.",
@@ -528,7 +563,7 @@ LexicalClass lexicalClasses[] = {
 	27, "SCE_C_ESCAPESEQUENCE", "literal string escapesequence", "Escape sequence",
 };
 
-const int sizeLexicalClasses = static_cast<int>(std::size(lexicalClasses));
+constexpr int sizeLexicalClasses = static_cast<int>(std::size(lexicalClasses));
 
 }
 
@@ -670,7 +705,7 @@ public:
 		const int firstSubStyle = subStyles.FirstAllocated();
 		if (firstSubStyle >= 0) {
 			const int lastSubStyle = subStyles.LastAllocated();
-			if (((style >= firstSubStyle) && (style <= (lastSubStyle))) ||
+			if (((style >= firstSubStyle) && (style <= lastSubStyle)) ||
 				((style >= firstSubStyle + inactiveFlag) && (style <= (lastSubStyle + inactiveFlag)))) {
 				int styleActive = style;
 				if (style > lastSubStyle) {
@@ -729,10 +764,14 @@ public:
 
 Sci_Position SCI_METHOD LexerCPP::PropertySet(const char *key, const char *val) {
 	if (osCPP.PropertySet(&options, key, val)) {
-		if (strcmp(key, "lexer.cpp.allow.dollars") == 0) {
+		const std::string_view keyView(key);
+		if ((keyView == "lexer.cpp.allow.dollars") || (keyView == "lexer.cpp.allow.hashes")) {
 			setWord = CharacterSet(CharacterSet::setAlphaNum, "._", true);
 			if (options.identifiersAllowDollars) {
 				setWord.Add('$');
+			}
+			if (options.identifiersAllowHashes) {
+				setWord.Add('#');
 			}
 		}
 		return 0;
@@ -803,6 +842,11 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 	if (options.identifiersAllowDollars) {
 		setWordStart.Add('$');
 	}
+	if (options.identifiersAllowHashes) {
+		setWordStart.Add('#');
+	}
+
+	const char digitSep = options.digitSeparator.empty() ? '\0' : options.digitSeparator[0];
 
 	int chPrevNonWhite = ' ';
 	int visibleChars = 0;
@@ -812,7 +856,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 	bool continuationLine = false;
 	bool isIncludePreprocessor = false;
 	bool isStringInPreprocessor = false;
-	bool inRERange = false;
+	bool insideRegexCharacterClass = false; // inside regex character class []
 	bool seenDocKeyBrace = false;
 
 	std::vector<InterpolatingState> interpolatingStack;
@@ -830,14 +874,17 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 		}
 	}
 
-	if ((MaskActive(initStyle) == SCE_C_PREPROCESSOR) ||
-      (MaskActive(initStyle) == SCE_C_COMMENTLINE) ||
-      (MaskActive(initStyle) == SCE_C_COMMENTLINEDOC)) {
+	if (AnyOf(MaskActive(initStyle), SCE_C_PREPROCESSOR, SCE_C_COMMENTLINE, SCE_C_COMMENTLINEDOC)) {
 		// Set continuationLine if last character of previous line is '\'
 		if (lineCurrent > 0) {
-			const Sci_Position endLinePrevious = styler.LineEnd(lineCurrent - 1);
-			if (endLinePrevious > 0) {
-				continuationLine = styler.SafeGetCharAt(endLinePrevious-1) == '\\';
+			const Sci_Position lastOfLinePrevious = styler.LineEnd(lineCurrent - 1) - 1;
+			if (lastOfLinePrevious >= 0) {
+				if (styler.SafeGetCharAt(lastOfLinePrevious) == '\\') {
+					if (!options.continuationOnlyStrings ||
+						IsStringStyle(styler.StyleAt(lastOfLinePrevious))) {
+						continuationLine = true;
+					}
+				}
 			}
 		}
 	}
@@ -845,9 +892,14 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 	// look back to set chPrevNonWhite properly for better regex colouring
 	if (startPos > 0) {
 		Sci_Position back = startPos;
-		while (--back && IsSpaceEquiv(MaskActive(styler.StyleAt(back))))
-			;
-		if (MaskActive(styler.StyleAt(back)) == SCE_C_OPERATOR) {
+		int style = 0;
+		while (--back) {
+			style = MaskActive(styler.StyleAt(back));
+			if (!IsSpaceEquiv(style)) {
+				break;
+			}
+		}
+		if (AnyOf(style, SCE_C_OPERATOR, SCE_C_NUMBER, SCE_C_IDENTIFIER, SCE_C_WORD, SCE_C_WORD2)) {
 			chPrevNonWhite = styler.SafeGetCharAt(back);
 		}
 	}
@@ -862,8 +914,8 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 	if (!options.updatePreprocessor)
 		ppDefineHistory.clear();
 
-	const std::vector<PPDefinition>::iterator itInvalid = std::find_if(
-		ppDefineHistory.begin(), ppDefineHistory.end(),
+	const std::vector<PPDefinition>::iterator itInvalid = std::ranges::find_if(
+		ppDefineHistory,
 		[lineCurrent](const PPDefinition &p) noexcept { return p.line >= lineCurrent; });
 	if (itInvalid != ppDefineHistory.end()) {
 		ppDefineHistory.erase(itInvalid, ppDefineHistory.end());
@@ -914,7 +966,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 			visibleChars = 0;
 			lastWordWasUUID = false;
 			isIncludePreprocessor = false;
-			inRERange = false;
+			insideRegexCharacterClass = false;
 			if (preproc.IsInactive()) {
 				activitySet = inactiveFlag;
 				sc.SetState(sc.state | activitySet);
@@ -934,13 +986,16 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 		}
 
 		// Handle line continuation generically.
-		if (sc.ch == '\\') {
-			if ((sc.currentPos+1) >= lineEndNext) {
+		if ((sc.ch == '\\') && ((sc.currentPos+1) >= lineEndNext)) {
+			if (!options.continuationOnlyStrings || IsStringStyle(sc.state)) {
+				// Handle line continuation when option disabled or inside string literals
+				// For C++, all \ at line end are continuations but,
+				// for JavaScript, \ is only a continuation inside string literals.
 				lineCurrent++;
 				lineEndNext = styler.LineEnd(lineCurrent);
 				vlls.Add(lineCurrent, preproc);
 				if (!rawStringTerminator.empty()) {
-					rawSTNew.Set(lineCurrent-1, rawStringTerminator);
+					rawSTNew.Set(lineCurrent - 1, rawStringTerminator);
 				}
 				sc.Forward();
 				if (sc.ch == '\r' && sc.chNext == '\n') {
@@ -962,10 +1017,10 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 				break;
 			case SCE_C_NUMBER:
 				// We accept almost anything because of hex. and number suffixes
-				if (sc.ch == '_') {
+				if (sc.ch == '_' && digitSep != '_') {
 					sc.ChangeState(SCE_C_USERLITERAL|activitySet);
-				} else if (!(setWord.Contains(sc.ch)
-				   || (sc.ch == '\'')
+				} else if (!((setWord.Contains(sc.ch) && sc.ch != '_')
+				   || (sc.ch == digitSep)
 				   || (AnyOf(sc.chPrev, 'e', 'E', 'p', 'P') && AnyOf(sc.ch, '+', '-')))) {
 					sc.SetState(SCE_C_DEFAULT|activitySet);
 				}
@@ -1073,7 +1128,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 						styleBeforeDCKeyword = SCE_C_COMMENTDOC;
 						sc.SetState(SCE_C_COMMENTDOCKEYWORD|activitySet);
 					}
-				} else if ((sc.ch == '<' && sc.chNext != '/')
+				} else if ((sc.ch == '<' && !(IsASpace(sc.chNext) || sc.chNext == '/'))
 							|| (sc.ch == '/' && sc.chPrev == '<')) { // XML comment style
 					styleBeforeDCKeyword = SCE_C_COMMENTDOC;
 					sc.ForwardSetState(SCE_C_COMMENTDOCKEYWORD | activitySet);
@@ -1158,7 +1213,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 					}
 					sc.Forward(); // Skip all characters after the backslash
 				} else if (sc.ch == '\"') {
-					if (sc.chNext == '_') {
+					if (sc.chNext == '_' && digitSep != '_') {
 						sc.ChangeState(SCE_C_USERLITERAL|activitySet);
 					} else {
 						sc.ForwardSetState(SCE_C_DEFAULT|activitySet);
@@ -1211,7 +1266,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 						sc.Forward();
 					}
 				} else if (sc.ch == '\'') {
-					if (sc.chNext == '_') {
+					if (sc.chNext == '_' && digitSep != '_') {
 						sc.ChangeState(SCE_C_USERLITERAL|activitySet);
 					} else {
 						sc.ForwardSetState(SCE_C_DEFAULT|activitySet);
@@ -1221,7 +1276,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 			case SCE_C_REGEX:
 				if (sc.atLineStart) {
 					sc.SetState(SCE_C_DEFAULT|activitySet);
-				} else if (!inRERange && sc.ch == '/') {
+				} else if (!insideRegexCharacterClass && sc.ch == '/') {
 					sc.Forward();
 					while (IsLowerCase(sc.ch))
 						sc.Forward();    // gobble regex flags
@@ -1230,9 +1285,9 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 					// Gobble up the escaped character
 					sc.Forward();
 				} else if (sc.ch == '[') {
-					inRERange = true;
+					insideRegexCharacterClass = true;
 				} else if (sc.ch == ']') {
-					inRERange = false;
+					insideRegexCharacterClass = false;
 				}
 				break;
 			case SCE_C_STRINGEOL:
@@ -1269,6 +1324,9 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 					sc.SetState(styleBeforeTaskMarker|activitySet);
 					styleBeforeTaskMarker = SCE_C_DEFAULT;
 				}
+				break;
+			default:
+				break;
 		}
 
 		if (sc.atLineEnd && !atLineEndBeforeSwitch) {
@@ -1325,9 +1383,10 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 				   && (setOKBeforeRE.Contains(chPrevNonWhite)
 				       || followsReturnKeyword(sc, styler))
 				   && (!setCouldBePostOp.Contains(chPrevNonWhite)
-				       || !FollowsPostfixOperator(sc, styler))) {
+				       || !FollowsPostfixOperator(sc, styler))
+				   && CheckRegexClosed(sc)) {
 				sc.SetState(SCE_C_REGEX|activitySet);	// JavaScript's RegEx
-				inRERange = false;
+				insideRegexCharacterClass = false;
 			} else if (sc.ch == '\"') {
 				if (sc.chPrev == 'R') {
 					styler.Flush();
@@ -1352,7 +1411,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 				sc.SetState(SCE_C_STRING|activitySet);
 			} else if (sc.ch == '\'') {
 				sc.SetState(SCE_C_CHARACTER|activitySet);
-			} else if (sc.ch == '#' && visibleChars == 0) {
+			} else if (sc.ch == '#' && visibleChars == 0 && options.enablePreprocessor) {
 				// Preprocessor commands are alone on their line
 				sc.SetState(SCE_C_PREPROCESSOR|activitySet);
 				// Skip whitespace between # and preprocessor word
@@ -1369,7 +1428,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 							const bool isIfDef = sc.Match("ifdef");
 							const int startRest = isIfDef ? 5 : 6;
 							const std::string restOfLine = GetRestOfLine(styler, sc.currentPos + startRest + 1, false);
-							const bool foundDef = preprocessorDefinitions.find(restOfLine) != preprocessorDefinitions.end();
+							const bool foundDef = preprocessorDefinitions.contains(restOfLine);
 							preproc.StartSection(isIfDef == foundDef);
 						} else if (sc.Match("if")) {
 							const std::string restOfLine = GetRestOfLine(styler, sc.currentPos + 2, true);
@@ -1438,7 +1497,7 @@ void SCI_METHOD LexerCPP::Lex(Sci_PositionU startPos, Sci_Position length, int i
 								const std::string restOfLine = GetRestOfLine(styler, sc.currentPos + 5, false);
 								Tokens tokens = Tokenize(restOfLine);
 								if (!tokens.empty()) {
-									const std::string key = tokens[0];
+									const std::string &key = tokens[0];
 									preprocessorDefinitions.erase(key);
 									ppDefineHistory.emplace_back(lineCurrent, key, "", true, "");
 									definitionsChanged = true;
@@ -1502,7 +1561,7 @@ void SCI_METHOD LexerCPP::Fold(Sci_PositionU startPos, Sci_Position length, int 
 	Sci_Position lineCurrent = styler.GetLine(startPos);
 	int levelCurrent = SC_FOLDLEVELBASE;
 	if (lineCurrent > 0)
-		levelCurrent = styler.LevelAt(lineCurrent-1) >> 16;
+		levelCurrent = FoldLevelStart(styler.LevelAt(lineCurrent-1));
 	Sci_PositionU lineStartNext = styler.LineStart(lineCurrent+1);
 	int levelMinCurrent = levelCurrent;
 	int levelNext = levelCurrent;
@@ -1529,9 +1588,9 @@ void SCI_METHOD LexerCPP::Fold(Sci_PositionU startPos, Sci_Position length, int 
 		}
 		if (options.foldComment && options.foldCommentExplicit && ((style == SCE_C_COMMENTLINE) || options.foldExplicitAnywhere)) {
 			if (userDefinedFoldMarkers) {
-				if (styler.Match(i, options.foldExplicitStart.c_str())) {
+				if (styler.Match(i, std::string_view(options.foldExplicitStart))) {
 					levelNext++;
-				} else if (styler.Match(i, options.foldExplicitEnd.c_str())) {
+				} else if (styler.Match(i, std::string_view(options.foldExplicitEnd))) {
 					levelNext--;
 				}
 			} else {
@@ -1555,6 +1614,19 @@ void SCI_METHOD LexerCPP::Fold(Sci_PositionU startPos, Sci_Position length, int 
 					levelNext++;
 				} else if (styler.Match(j, "end")) {
 					levelNext--;
+				} else if (styler.Match(j, "pragma")) {
+					constexpr size_t lenPragma = 6;
+					j += lenPragma;
+					if (IsASpaceOrTab(styler.SafeGetCharAt(j))) {
+						while ((j < endPos) && IsASpaceOrTab(styler.SafeGetCharAt(j))) {
+							j++;
+						}
+						if (styler.Match(j, "region")) {
+							levelNext++;
+						} else if (styler.Match(j, "endregion")) {
+							levelNext--;
+						}
+					}
 				}
 
 				if (options.foldPreprocessorAtElse && (styler.Match(j, "else") || styler.Match(j, "elif"))) {
@@ -1583,21 +1655,16 @@ void SCI_METHOD LexerCPP::Fold(Sci_PositionU startPos, Sci_Position length, int 
 			) {
 				levelUse = levelMinCurrent;
 			}
-			int lev = levelUse | levelNext << 16;
-			if (visibleChars == 0 && options.foldCompact)
-				lev |= SC_FOLDLEVELWHITEFLAG;
-			if (levelUse < levelNext)
-				lev |= SC_FOLDLEVELHEADERFLAG;
-			if (lev != styler.LevelAt(lineCurrent)) {
-				styler.SetLevel(lineCurrent, lev);
-			}
+			const int lev = FoldLevelForCurrentNext(levelUse, levelNext) |
+				FoldLevelFlags(levelUse, levelNext, visibleChars == 0 && options.foldCompact);
+			styler.SetLevelIfDifferent(lineCurrent, lev);
 			lineCurrent++;
 			lineStartNext = styler.LineStart(lineCurrent+1);
 			levelCurrent = levelNext;
 			levelMinCurrent = levelCurrent;
-			if (atEOL && (i == static_cast<Sci_PositionU>(styler.Length()-1))) {
+			if (atEOL && ((i+1) == static_cast<Sci_PositionU>(styler.Length()))) {
 				// There is an empty line at end of file so give it same level and empty
-				styler.SetLevel(lineCurrent, (levelCurrent | levelCurrent << 16) | SC_FOLDLEVELWHITEFLAG);
+				styler.SetLevel(lineCurrent, FoldLevelForCurrent(levelCurrent) | SC_FOLDLEVELWHITEFLAG);
 			}
 			visibleChars = 0;
 			inLineComment = false;
@@ -1608,7 +1675,7 @@ void SCI_METHOD LexerCPP::Fold(Sci_PositionU startPos, Sci_Position length, int 
 void LexerCPP::EvaluateTokens(Tokens &tokens, const SymbolTable &preprocessorDefinitions) {
 
 	// Remove whitespace tokens
-	tokens.erase(std::remove_if(tokens.begin(), tokens.end(), OnlySpaceOrTab), tokens.end());
+	std::erase_if(tokens, OnlySpaceOrTab);
 
 	// Evaluate defined statements to either 0 or 1
 	for (size_t i=0; (i+1)<tokens.size();) {
@@ -1669,10 +1736,15 @@ void LexerCPP::EvaluateTokens(Tokens &tokens, const SymbolTable &preprocessorDef
 						}
 
 						// Remove invocation
+						if (tok >= tokens.size()) {
+							// Incomplete invocation, possibly missing ) like MACRO( so remove it and don't insert value.
+							tokens.erase(tokens.begin() + i, tokens.end());
+							continue;
+						}
 						tokens.erase(tokens.begin() + i, tokens.begin() + tok + 1);
 
 						// Substitute values into macro
-						macroTokens.erase(std::remove_if(macroTokens.begin(), macroTokens.end(), OnlySpaceOrTab), macroTokens.end());
+						std::erase_if(macroTokens, OnlySpaceOrTab);
 
 						for (size_t iMacro = 0; iMacro < macroTokens.size();) {
 							if (setWordStart.Contains(macroTokens[iMacro][0])) {
@@ -1725,8 +1797,8 @@ void LexerCPP::EvaluateTokens(Tokens &tokens, const SymbolTable &preprocessorDef
 
 	// Evaluate logical negations
 	for (size_t j=0; (j+1)<tokens.size();) {
-		if (setNegationOp.Contains(tokens[j][0])) {
-			int isTrue = atoi(tokens[j+1].c_str());
+		if (setNegationOp.Contains(tokens[j][0]) && (tokens[j] != "!=")) {
+			bool isTrue = atoi(tokens[j+1].c_str());
 			if (tokens[j] == "!")
 				isTrue = !isTrue;
 			const Tokens::iterator itInsert =
@@ -1825,7 +1897,7 @@ Tokens LexerCPP::Tokenize(const std::string &expr) const {
 			word += *cp;
 			cp++;
 		}
-		tokens.push_back(word);
+		tokens.push_back(std::move(word));
 	}
 	return tokens;
 }
@@ -1841,5 +1913,5 @@ bool LexerCPP::EvaluateExpression(const std::string &expr, const SymbolTable &pr
 	return !isFalse;
 }
 
-LexerModule lmCPP(SCLEX_CPP, LexerCPP::LexerFactoryCPP, "cpp", cppWordLists);
-LexerModule lmCPPNoCase(SCLEX_CPPNOCASE, LexerCPP::LexerFactoryCPPInsensitive, "cppnocase", cppWordLists);
+extern const LexerModule lmCPP(SCLEX_CPP, LexerCPP::LexerFactoryCPP, "cpp", cppWordLists);
+extern const LexerModule lmCPPNoCase(SCLEX_CPPNOCASE, LexerCPP::LexerFactoryCPPInsensitive, "cppnocase", cppWordLists);

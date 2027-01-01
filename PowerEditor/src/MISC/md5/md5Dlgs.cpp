@@ -14,17 +14,37 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+
+#include "md5Dlgs.h"
+
+#include <windows.h>
+
+#include <shlwapi.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
+#include <string>
+
+#include <Scintilla.h>
+
+#include "calc_sha1.h"
 #include "md5.h"
-#include <stdint.h>
 #include "sha-256.h"
 #include "sha512.h"
-#include "calc_sha1.h"
-#include "md5Dlgs.h"
-#include "md5Dlgs_rc.h"
+
+#include "Common.h"
 #include "CustomFileDialog.h"
+#include "NppConstants.h"
+#include "NppDarkMode.h"
 #include "Parameters.h"
-#include <shlwapi.h>
+#include "StaticDialog.h"
+#include "dpiManagerV2.h"
+#include "md5Dlgs_rc.h"
 #include "resource.h"
+
+static LRESULT CALLBACK TextEditSelectAllProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
 
 intptr_t CALLBACK HashFromFilesDlg::run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam)
 {
@@ -34,40 +54,28 @@ intptr_t CALLBACK HashFromFilesDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 		{
 			NppDarkMode::autoSubclassAndThemeChildControls(_hSelf);
 
-			_hFont = createFont(L"Courier New", 9, false, _hSelf);
+			setFont();
 
-			const HWND hHashPathEdit = ::GetDlgItem(_hSelf, IDC_HASH_PATH_EDIT);
-			const HWND hHashResult = ::GetDlgItem(_hSelf, IDC_HASH_RESULT_EDIT);
+			::SetWindowSubclass(::GetDlgItem(_hSelf, IDC_HASH_PATH_EDIT), TextEditSelectAllProc, static_cast<UINT_PTR>(SubclassID::first), 0);
+			::SetWindowSubclass(::GetDlgItem(_hSelf, IDC_HASH_RESULT_EDIT), TextEditSelectAllProc, static_cast<UINT_PTR>(SubclassID::first), 0);
 
-			::SendMessage(hHashPathEdit, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
-			::SendMessage(hHashResult, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
-
-			::SetWindowLongPtr(hHashPathEdit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-			_oldHashPathEditProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(hHashPathEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HashPathEditStaticProc)));
-
-			::SetWindowLongPtr(hHashResult, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-			_oldHashResultProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(hHashResult, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HashResultStaticProc)));
+			return TRUE;
 		}
-		return TRUE;
 
 		case WM_CTLCOLORDLG:
 		{
-			return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_CTLCOLORSTATIC:
 		{
-			if (NppDarkMode::isEnabled())
+			const auto hdcStatic = reinterpret_cast<HDC>(wParam);
+			const auto dlgCtrlID = ::GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
+			if (dlgCtrlID == IDC_HASH_PATH_EDIT || dlgCtrlID == IDC_HASH_RESULT_EDIT)
 			{
-				const auto hdcStatic = reinterpret_cast<HDC>(wParam);
-				const auto dlgCtrlID = ::GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
-				if (dlgCtrlID == IDC_HASH_PATH_EDIT || dlgCtrlID == IDC_HASH_RESULT_EDIT)
-				{
-					return NppDarkMode::onCtlColor(hdcStatic);
-				}
-				return NppDarkMode::onCtlColorDarker(hdcStatic);
+				return NppDarkMode::onCtlColor(hdcStatic);
 			}
-			break;
+			return NppDarkMode::onCtlColorDlg(hdcStatic);
 		}
 
 		case WM_PRINTCLIENT:
@@ -89,11 +97,7 @@ intptr_t CALLBACK HashFromFilesDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 		{
 			_dpiManager.setDpiWP(wParam);
 
-			destroy();
-			_hFont = createFont(L"Courier New", 9, false, _hSelf);
-
-			::SendDlgItemMessageW(_hSelf, IDC_HASH_PATH_EDIT, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
-			::SendDlgItemMessageW(_hSelf, IDC_HASH_RESULT_EDIT, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
+			setFont();
 
 			setPositionDpi(lParam);
 
@@ -148,7 +152,10 @@ intptr_t CALLBACK HashFromFilesDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 							}
 							else
 							{
-								std::string content = getFileContent(it.c_str());
+								bool bLoadingFailed = false;
+								std::string content = getFileContent(it.c_str(), &bLoadingFailed);
+								if (bLoadingFailed)
+									return FALSE;
 
 								uint8_t hash[HASH_MAX_LENGTH]{};
 								wchar_t hashStr[HASH_STR_MAX_LENGTH]{};
@@ -229,21 +236,34 @@ intptr_t CALLBACK HashFromFilesDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 	return FALSE;
 }
 
-LRESULT run_textEditProc(WNDPROC oldEditProc, HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+static LRESULT CALLBACK TextEditSelectAllProc(
+	HWND hWnd,
+	UINT uMsg,
+	WPARAM wParam,
+	LPARAM lParam,
+	UINT_PTR uIdSubclass,
+	[[maybe_unused]] DWORD_PTR dwRefData
+)
 {
-	switch (message)
+	switch (uMsg)
 	{
+		case WM_NCDESTROY:
+		{
+			::RemoveWindowSubclass(hWnd, TextEditSelectAllProc, uIdSubclass);
+			break;
+		}
+
 		case WM_GETDLGCODE:
 		{
-			return DLGC_WANTALLKEYS | ::CallWindowProc(oldEditProc, hwnd, message, wParam, lParam);
+			return DLGC_WANTALLKEYS | ::DefSubclassProc(hWnd, uMsg, wParam, lParam);
 		}
 
 		case WM_CHAR:
 		{
 			if (wParam == 1) // Ctrl+A
 			{
-				::SendMessage(hwnd, EM_SETSEL, 0, -1);
-				return TRUE;
+				::SendMessage(hWnd, EM_SETSEL, 0, -1);
+				return 0;
 			}
 			break;
 		}
@@ -251,7 +271,7 @@ LRESULT run_textEditProc(WNDPROC oldEditProc, HWND hwnd, UINT message, WPARAM wP
 		default:
 			break;
 	}
-	return ::CallWindowProc(oldEditProc, hwnd, message, wParam, lParam);
+	return ::DefSubclassProc(hWnd, uMsg, wParam, lParam);
 }
 
 void HashFromFilesDlg::setHashType(hashType hashType2set)
@@ -263,7 +283,10 @@ void HashFromFilesDlg::doDialog(bool isRTL)
 {
 	if (!isCreated())
 	{
+		const auto dpiContext = DPIManagerV2::setThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 		create(IDD_HASHFROMFILES_DLG, isRTL);
+		DPIManagerV2::setThreadDpiAwarenessContext(dpiContext);
+
 		std::wstring title;
 		std::wstring buttonText;
 
@@ -292,7 +315,7 @@ void HashFromFilesDlg::doDialog(bool isRTL)
 
 			case hash_sha512:
 			{
-				title = L"Generate SHA-1 digest from files";
+				title = L"Generate SHA-512 digest from files";
 				buttonText = L"Choose files to &generate SHA-512...";
 			}
 			break;
@@ -311,11 +334,26 @@ void HashFromFilesDlg::doDialog(bool isRTL)
 
 void HashFromFilesDlg::destroy()
 {
+	StaticDialog::destroy();
+	destroyFont();
+}
+
+void HashFromFilesDlg::destroyFont()
+{
 	if (_hFont != nullptr)
 	{
 		::DeleteObject(_hFont);
 		_hFont = nullptr;
 	}
+}
+
+void HashFromFilesDlg::setFont()
+{
+	destroyFont();
+	_hFont = createFont(L"Courier New", NppParameters::getInstance().getDlgFontSize() + 1, false, _hSelf);
+
+	::SendMessage(::GetDlgItem(_hSelf, IDC_HASH_PATH_EDIT), WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), MAKELPARAM(TRUE, 0));
+	::SendMessage(::GetDlgItem(_hSelf, IDC_HASH_RESULT_EDIT), WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), MAKELPARAM(TRUE, 0));
 }
 
 void HashFromTextDlg::generateHash()
@@ -364,6 +402,7 @@ void HashFromTextDlg::generateHash()
 				break;
 
 				default:
+					delete[] text;
 					return;
 			}
 
@@ -405,7 +444,7 @@ void HashFromTextDlg::generateHashPerLine()
 				// getline() detect only '\n' but not "\r\n" under Windows
 				// this hack is to walk around such bug
 				if (aLine.back() == '\r')
-					aLine = aLine.substr(0, aLine.size() - 1);
+					aLine.pop_back();
 
 				if (aLine.empty()) // Windows EOL, both \n & \r are removed
 				{
@@ -448,6 +487,7 @@ void HashFromTextDlg::generateHashPerLine()
 							break;
 
 							default:
+								delete[] text;
 								return;
 						}
 
@@ -479,45 +519,33 @@ intptr_t CALLBACK HashFromTextDlg::run_dlgProc(UINT message, WPARAM wParam, LPAR
 		{
 			NppDarkMode::autoSubclassAndThemeChildControls(_hSelf);
 
-			_hFont = createFont(L"Courier New", 9, false, _hSelf);
+			setFont();
 
-			const HWND hHashTextEdit = ::GetDlgItem(_hSelf, IDC_HASH_TEXT_EDIT);
-			const HWND hHashResult = ::GetDlgItem(_hSelf, IDC_HASH_RESULT_FOMTEXT_EDIT);
+			::SetWindowSubclass(::GetDlgItem(_hSelf, IDC_HASH_TEXT_EDIT), TextEditSelectAllProc, static_cast<UINT_PTR>(SubclassID::first), 0);
+			::SetWindowSubclass(::GetDlgItem(_hSelf, IDC_HASH_RESULT_FOMTEXT_EDIT), TextEditSelectAllProc, static_cast<UINT_PTR>(SubclassID::first), 0);
 
-			::SendMessage(hHashTextEdit, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
-			::SendMessage(hHashResult, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
-
-			::SetWindowLongPtr(hHashTextEdit, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-			_oldHashTextEditProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(hHashTextEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HashTextEditStaticProc)));
-
-			::SetWindowLongPtr(hHashResult, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-			_oldHashResultProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(hHashResult, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HashResultStaticProc)));
+			return TRUE;
 		}
-		return TRUE;
 
 		case WM_CTLCOLOREDIT:
 		{
-			return NppDarkMode::onCtlColorSofter(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorCtrl(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_CTLCOLORDLG:
 		{
-			return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_CTLCOLORSTATIC:
 		{
-			if (NppDarkMode::isEnabled())
+			const auto hdcStatic = reinterpret_cast<HDC>(wParam);
+			const auto dlgCtrlID = ::GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
+			if (dlgCtrlID == IDC_HASH_RESULT_FOMTEXT_EDIT)
 			{
-				const auto hdcStatic = reinterpret_cast<HDC>(wParam);
-				const auto dlgCtrlID = ::GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
-				if (dlgCtrlID == IDC_HASH_RESULT_FOMTEXT_EDIT)
-				{
-					return NppDarkMode::onCtlColor(hdcStatic);
-				}
-				return NppDarkMode::onCtlColorDarker(hdcStatic);
+				return NppDarkMode::onCtlColor(hdcStatic);
 			}
-			break;
+			return NppDarkMode::onCtlColorDlg(hdcStatic);
 		}
 
 		case WM_PRINTCLIENT:
@@ -539,11 +567,7 @@ intptr_t CALLBACK HashFromTextDlg::run_dlgProc(UINT message, WPARAM wParam, LPAR
 		{
 			_dpiManager.setDpiWP(wParam);
 
-			destroy();
-			_hFont = createFont(L"Courier New", 9, false, _hSelf);
-
-			::SendDlgItemMessageW(_hSelf, IDC_HASH_TEXT_EDIT, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
-			::SendDlgItemMessageW(_hSelf, IDC_HASH_RESULT_FOMTEXT_EDIT, WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), TRUE);
+			setFont();
 
 			setPositionDpi(lParam);
 
@@ -627,7 +651,10 @@ void HashFromTextDlg::doDialog(bool isRTL)
 {
 	if (!isCreated())
 	{
+		const auto dpiContext = DPIManagerV2::setThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 		create(IDD_HASHFROMTEXT_DLG, isRTL);
+		DPIManagerV2::setThreadDpiAwarenessContext(dpiContext);
+
 		std::wstring title;
 		switch (_ht)
 		{
@@ -669,9 +696,24 @@ void HashFromTextDlg::doDialog(bool isRTL)
 
 void HashFromTextDlg::destroy()
 {
+	StaticDialog::destroy();
+	destroyFont();
+}
+
+void HashFromTextDlg::destroyFont()
+{
 	if (_hFont != nullptr)
 	{
 		::DeleteObject(_hFont);
 		_hFont = nullptr;
 	}
+}
+
+void HashFromTextDlg::setFont()
+{
+	destroyFont();
+	_hFont = createFont(L"Courier New", NppParameters::getInstance().getDlgFontSize() + 1, false, _hSelf);
+
+	::SendMessage(::GetDlgItem(_hSelf, IDC_HASH_TEXT_EDIT), WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), MAKELPARAM(TRUE, 0));
+	::SendMessage(::GetDlgItem(_hSelf, IDC_HASH_RESULT_FOMTEXT_EDIT), WM_SETFONT, reinterpret_cast<WPARAM>(_hFont), MAKELPARAM(TRUE, 0));
 }

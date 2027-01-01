@@ -17,16 +17,19 @@
 
 #pragma once
 
-#include "dockingResource.h"
-#include "Docking.h"
+#include <windows.h>
 
-#include <assert.h>
 #include <shlwapi.h>
-#include "Common.h"
-#include "StaticDialog.h"
+
+#include <array>
+#include <cassert>
+#include <string>
+
+#include "Docking.h"
+#include "Notepad_plus_msgs.h"
 #include "NppDarkMode.h"
-
-
+#include "StaticDialog.h"
+#include "dockingResource.h"
 
 class DockingDlgInterface : public StaticDialog
 {
@@ -41,9 +44,9 @@ public:
 		_moduleName = ::PathFindFileName(temp);
 	}
 
-	void create(tTbData* data, bool isRTL = false) {
+	virtual void create(DockedWidgetData* data, bool isRTL = false) {
 		assert(data != nullptr);
-		StaticDialog::create(_dlgID, isRTL);
+		StaticDialog::create(_dlgID, isRTL, false, 9, StaticDialog::getSystemFontFaceName());
 		wchar_t temp[MAX_PATH];
 		::GetWindowText(_hSelf, temp, MAX_PATH);
 		_pluginName = temp;
@@ -56,7 +59,12 @@ public:
 		data->uMask = 0;
 
 		// additional info
-		data->pszAddInfo = NULL;
+		data->pszAddInfo = nullptr;
+	}
+
+	virtual void create(DockedWidgetData* data, std::array<int, 3> iconIDs, bool isRTL = false) {
+		create(data, isRTL);
+		_iconIDs = iconIDs;
 	}
 
 	virtual void updateDockingDlg() {
@@ -82,13 +90,35 @@ public:
 		return _moduleName.c_str();
 	}
 
+	const std::array<int, 3>& getIconIDs() const {
+		return _iconIDs;
+	}
+
+	static void setFontForChild(HWND hChild, HFONT hFont) noexcept {
+		if (hChild != nullptr)
+		{
+			::SendMessage(hChild, WM_SETFONT, reinterpret_cast<WPARAM>(hFont), MAKELPARAM(TRUE, 0));
+		}
+	}
+
+	HFONT setFontForChild(HWND hChild) const noexcept {
+		const auto hFont = reinterpret_cast<HFONT>(::SendMessage(_hSelf, WM_GETFONT, 0, 0));
+		setFontForChild(hChild, hFont);
+		return hFont;
+	}
+
 protected :
 	int	_dlgID = -1;
-	bool _isFloating = true;
 	int _iDockedPos = 0;
 	std::wstring _moduleName;
 	std::wstring _pluginName;
+	std::array<int, 3> _iconIDs{};
+	bool _isFloating = true;
 	bool _isClosed = false;
+
+	using StaticDialog::create;
+
+	virtual void onDpiChanged([[maybe_unused]] UINT prevDpi) {}
 
 	intptr_t CALLBACK run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam) override {
 		switch (message)
@@ -100,14 +130,23 @@ protected :
 					break;
 				}
 
-				RECT rc = {};
+				RECT rc{};
 				getClientRect(rc);
-				::FillRect(reinterpret_cast<HDC>(wParam), &rc, NppDarkMode::getDarkerBackgroundBrush());
+				::FillRect(reinterpret_cast<HDC>(wParam), &rc, NppDarkMode::getDlgBackgroundBrush());
 				return TRUE;
 			}
-			case WM_NOTIFY: 
+
+			case WM_DPICHANGED:
 			{
-				LPNMHDR	pnmh = reinterpret_cast<LPNMHDR>(lParam);
+				const UINT prevDpi = _dpiManager.getDpi();
+				_dpiManager.setDpiWP(wParam);
+				onDpiChanged(prevDpi);
+				return TRUE;
+			}
+
+			case WM_NOTIFY:
+			{
+				auto* pnmh = reinterpret_cast<LPNMHDR>(lParam);
 
 				if (pnmh->hwndFrom == _hParent)
 				{
@@ -138,5 +177,5 @@ protected :
 				break;
 		}
 		return FALSE;
-	};
+	}
 };

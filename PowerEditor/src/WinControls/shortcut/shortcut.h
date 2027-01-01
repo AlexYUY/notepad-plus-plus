@@ -17,18 +17,24 @@
 
 #pragma once
 
-#include "shortcutRc.h"
-#include "Scintilla.h"
-#include "StaticDialog.h"
-#include "Common.h"
-#include "menuCmdID.h"
+#include <windows.h>
 
-constexpr int menuItemStrLenMax = 64 + 64;	// Add 64 "units" more for being compatible to the current localization file. See:
-											// https://github.com/notepad-plus-plus/notepad-plus-plus/issues/13556#issuecomment-1518197329
+#include <cwchar>
+#include <string>
+#include <vector>
+
+#include <Scintilla.h>
+
+#include "StaticDialog.h"
+#include "shortcutRc.h"
+
+// Add 64 "units" more for being compatible to the current localization file. See:
+// https://github.com/notepad-plus-plus/notepad-plus-plus/issues/13556#issuecomment-1518197329
+inline constexpr int menuItemStrLenMax = 64 + 64;
 
 class NppParameters;
 
-void getKeyStrFromVal(UCHAR keyVal, std::string & str);
+void getKeyStrFromVal(UCHAR keyVal, std::wstring& str);
 void getNameStrFromCmd(DWORD cmd, std::wstring & str);
 static size_t keyTranslate(size_t keyIn) {
 	switch (keyIn) {
@@ -68,25 +74,25 @@ struct KeyCombo {
 class Shortcut : public StaticDialog {
 public:
 	Shortcut(): _canModifyName(false) {
-		setName("");
+		setName(L"");
 		_keyCombo._isCtrl = false;
 		_keyCombo._isAlt = false;
 		_keyCombo._isShift = false;
 		_keyCombo._key = 0;
-	};
+	}
 
-	Shortcut(const char* name, bool isCtrl, bool isAlt, bool isShift, UCHAR key) : _canModifyName(false) {
+	Shortcut(const wchar_t* name, bool isCtrl, bool isAlt, bool isShift, UCHAR key) : _canModifyName(false) {
 		_name[0] = '\0';
 		if (name) {
 			setName(name);
 		} else {
-			setName("");
+			setName(L"");
 		}
 		_keyCombo._isCtrl = isCtrl;
 		_keyCombo._isAlt = isAlt;
 		_keyCombo._isShift = isShift;
 		_keyCombo._key = key;
-	};
+	}
 
 	Shortcut(const Shortcut & sc) {
 		setName(sc.getMenuName(), sc.getName());
@@ -94,9 +100,9 @@ public:
 		_canModifyName = sc._canModifyName;
 	}
 
-	BYTE getAcceleratorModifiers() {
+	BYTE getAcceleratorModifiers() const {
 		return static_cast<BYTE>( FVIRTKEY | (_keyCombo._isCtrl?FCONTROL:0) | (_keyCombo._isAlt?FALT:0) | (_keyCombo._isShift?FSHIFT:0) );
-	};
+	}
 
 	Shortcut & operator=(const Shortcut & sc) {
 		//Do not allow setting empty names
@@ -109,22 +115,21 @@ public:
 		return *this;
 	}
 	friend inline bool operator==(const Shortcut & a, const Shortcut & b) {
-		return ((strcmp(a.getMenuName(), b.getMenuName()) == 0) && 
+		return ((std::wcscmp(a.getMenuName(), b.getMenuName()) == 0) &&
 			(a._keyCombo._isCtrl == b._keyCombo._isCtrl) && 
 			(a._keyCombo._isAlt == b._keyCombo._isAlt) && 
 			(a._keyCombo._isShift == b._keyCombo._isShift) && 
 			(a._keyCombo._key == b._keyCombo._key)
 			);
-	};
+	}
 
 	friend inline bool operator!=(const Shortcut & a, const Shortcut & b) {
 		return !(a == b);
-	};
+	}
 
-	virtual intptr_t doDialog()
-	{
-		return ::DialogBoxParam(_hInst, MAKEINTRESOURCE(IDD_SHORTCUT_DLG), _hParent, dlgProc, reinterpret_cast<LPARAM>(this));
-    };
+	virtual int doDialog() {
+		return static_cast<int>(StaticDialog::myCreateDialogBoxIndirectParam(IDD_SHORTCUT_DLG, false));
+	}
 
 	virtual bool isValid() const { //valid should only be used in cases where the shortcut isEnabled().
 		if (_keyCombo._key == 0)
@@ -136,34 +141,34 @@ public:
 		}
 		// the remaining keys are always valid
 		return true;
-	};
+	}
 	virtual bool isEnabled() const {	//true if _keyCombo != 0, false if _keyCombo == 0, in which case no accelerator should be made
 		return (_keyCombo._key != 0);
-	};
+	}
 
-	virtual std::string toString() const;					//the hotkey part
-	std::string toMenuItemString() const {					//std::wstring suitable for menu
-		std::string str = _menuName;
+	virtual std::wstring toString() const; // the hotkey part
+	std::wstring toMenuItemString() const { // std::wstring suitable for menu
+		std::wstring str = _menuName;
 		if (isEnabled())
 		{
-			str += "\t";
+			str += L"\t";
 			str += toString();
 		}
 		return str;
-	};
+	}
 	const KeyCombo & getKeyCombo() const {
 		return _keyCombo;
-	};
+	}
 
-	const char* getName() const {
+	const wchar_t* getName() const {
 		return _name;
-	};
+	}
 
-	const char* getMenuName() const {
+	const wchar_t* getMenuName() const {
 		return _menuName;
 	}
 
-	void setName(const char* menuName, const char* shortcutName = NULL);
+	void setName(const wchar_t* menuName, const wchar_t* shortcutName = nullptr);
 
 	void clear(){
 		_keyCombo._isCtrl = false;
@@ -177,25 +182,25 @@ protected :
 	KeyCombo _keyCombo;
 	intptr_t CALLBACK run_dlgProc(UINT Message, WPARAM wParam, LPARAM lParam) override;
 	bool _canModifyName = false;
-	char _name[menuItemStrLenMax] {};		//normal name is plain text (for display purposes)
-	char _menuName[menuItemStrLenMax] {};	//menu name has ampersands for quick keys
+	wchar_t _name[menuItemStrLenMax]{}; // normal name is plain text (for display purposes)
+	wchar_t _menuName[menuItemStrLenMax]{}; // menu name has ampersands for quick keys
 	void updateConflictState(const bool endSession = false) const;
 };
 		 
 class CommandShortcut : public Shortcut {
 public:
 	CommandShortcut(const Shortcut& sc, long id, bool isDuplicated = false) : Shortcut(sc), _id(id) {
-		_shortcutName = string2wstring(getName(), CP_UTF8);
+		_shortcutName = getName();
 		if (isDuplicated) _nth = 1;
-	};
+	}
 
-	CommandShortcut& operator = (const Shortcut& sct);
+	bool assign(const Shortcut& sct);
 	void setCategoryFromMenu(HMENU hMenu);
-	unsigned long getID() const {return _id;};
-	void setID(unsigned long id) { _id = id;};
-	int getNth() const { return _nth; };
-	const wchar_t * getCategory() const { return _category.c_str(); };
-	const wchar_t * getShortcutName() const { return _shortcutName.c_str(); };
+	unsigned long getID() const { return _id; }
+	void setID(unsigned long id) { _id = id;}
+	int getNth() const { return _nth; }
+	const wchar_t* getCategory() const { return _category.c_str(); }
+	const wchar_t* getShortcutName() const { return _shortcutName.c_str(); }
 
 private :
 	unsigned long _id = 0;
@@ -214,14 +219,14 @@ public:
 		_keyCombos.push_back(_keyCombo);
 		_keyCombo._key = 0;
 		_size = 1;
-	};
-	unsigned long getScintillaKeyID() const {return _scintillaKeyID;};
-	int getMenuCmdID() const {return _menuCmdID;};
+	}
+	unsigned long getScintillaKeyID() const { return _scintillaKeyID; }
+	int getMenuCmdID() const { return _menuCmdID; }
 	size_t toKeyDef(size_t index) const {
 		KeyCombo kc = _keyCombos[index];
 		size_t keymod = (kc._isCtrl ? SCMOD_CTRL : 0) | (kc._isAlt ? SCMOD_ALT : 0) | (kc._isShift ? SCMOD_SHIFT : 0);
 		return keyTranslate(kc._key) + (keymod << 16);
-	};
+	}
 
 	KeyCombo getKeyComboByIndex(size_t index) const;
 	void setKeyComboByIndex(int index, KeyCombo combo);
@@ -230,18 +235,17 @@ public:
 		if (_size > 1)
 			_keyCombos.erase(_keyCombos.begin()+1, _keyCombos.end());
 		_size = 1;
-	};
+	}
 	int addKeyCombo(KeyCombo combo);
 	bool isEnabled() const override;
 	size_t getSize() const;
 
-	std::string toString() const override;
-	std::string toString(size_t index) const;
+	std::wstring toString() const override;
+	std::wstring toString(size_t index) const;
 
-	intptr_t doDialog() override
-	{
-		return ::DialogBoxParam(_hInst, MAKEINTRESOURCE(IDD_SHORTCUTSCINT_DLG), _hParent, dlgProc, reinterpret_cast<LPARAM>(this));
-    };
+	int doDialog() override {
+		return static_cast<int>(StaticDialog::myCreateDialogBoxIndirectParam(IDD_SHORTCUTSCINT_DLG, false));
+	}
 
 	//only compares the internal KeyCombos, nothing else
 	friend inline bool operator==(const ScintillaKeyMap & a, const ScintillaKeyMap & b) {
@@ -259,11 +263,11 @@ public:
 			++i;
 		}
 		return equal;
-	};
+	}
 
 	friend inline bool operator!=(const ScintillaKeyMap & a, const ScintillaKeyMap & b) {
 		return !(a == b);
-	};
+	}
 
 private:
 	unsigned long _scintillaKeyID;
@@ -292,17 +296,13 @@ struct recordedMacroStep {
 	MacroTypeIndex _macroType = mtMenuCommand;
 	
 	recordedMacroStep(int iMessage, uptr_t wParam, uptr_t lParam);
-	explicit recordedMacroStep(int iCommandID): _wParameter(iCommandID) {};
+	explicit recordedMacroStep(int iCommandID): _wParameter(iCommandID) {}
 
 	recordedMacroStep(int iMessage, uptr_t wParam, uptr_t lParam, const char* sParam, int type)
-		: _message(iMessage), _wParameter(wParam), _lParameter(lParam), _macroType(MacroTypeIndex(type)){
-			_sParameter = (sParam) ? std::string(sParam) : "";	
-	};
+		: _message(iMessage), _wParameter(wParam), _lParameter(lParam), _sParameter((sParam != nullptr) ? sParam : ""), _macroType(static_cast<MacroTypeIndex>(type))
+	{}
 
-	bool isValid() const {
-		return true;
-	};
-	bool isScintillaMacro() const {return _macroType <= mtMenuCommand;};
+	bool isScintillaMacro() const { return _macroType <= mtMenuCommand; }
 	bool isMacroable() const;
 
 	void PlayBack(Window* pNotepad, ScintillaEditView *pEditView);
@@ -313,8 +313,8 @@ typedef std::vector<recordedMacroStep> Macro;
 class MacroShortcut : public CommandShortcut {
 friend class NppParameters;
 public:
-	MacroShortcut(const Shortcut& sc, const Macro& macro, int id) : CommandShortcut(sc, id), _macro(macro) {_canModifyName = true;};
-	Macro & getMacro() {return _macro;};
+	MacroShortcut(const Shortcut& sc, const Macro& macro, int id) : CommandShortcut(sc, id), _macro(macro) { _canModifyName = true; }
+	Macro& getMacro() { return _macro; }
 private:
 	Macro _macro;
 };
@@ -323,8 +323,8 @@ private:
 class UserCommand : public CommandShortcut {
 friend class NppParameters;
 public:
-	UserCommand(const Shortcut& sc, const char *cmd, int id) : CommandShortcut(sc, id), _cmd(cmd) {_canModifyName = true;};
-	const char* getCmd() const {return _cmd.c_str();};
+	UserCommand(const Shortcut& sc, const char *cmd, int id) : CommandShortcut(sc, id), _cmd(cmd) { _canModifyName = true; }
+	const char* getCmd() const { return _cmd.c_str(); }
 private:
 	std::string _cmd;
 };
@@ -332,23 +332,24 @@ private:
 class PluginCmdShortcut : public CommandShortcut {
 //friend class NppParameters;
 public:
-	PluginCmdShortcut(const Shortcut& sc, int id, const char*moduleName, unsigned short internalID) :\
-		CommandShortcut(sc, id), _id(id), _moduleName(moduleName), _internalID(internalID) {};
+	PluginCmdShortcut(const Shortcut& sc, int id, const std::wstring& moduleName, unsigned short internalID)
+		: CommandShortcut(sc, id), _moduleName(moduleName), _internalID(internalID)
+	{}
+
 	bool isValid() const override {
 		if (!Shortcut::isValid())
 			return false;
-		if ((!_moduleName[0]) || (_internalID == -1))
+		if (_moduleName.empty() || (_internalID == -1))
 			return false;
 		return true;
 	}
-	const char* getModuleName() const {return _moduleName.c_str();};
-	int getInternalID() const {return _internalID;};
-	unsigned long getID() const {return _id;};
 
-private :
-	unsigned long _id;
-	std::string _moduleName;
-	int _internalID;
+	const wchar_t* getModuleName() const { return _moduleName.c_str(); }
+	int getInternalID() const { return _internalID; }
+
+private:
+	std::wstring _moduleName;
+	int _internalID = -1;
 };
 
 class Accelerator { //Handles accelerator keys for Notepad++ menu, including custom commands
@@ -365,16 +366,16 @@ public:
 		if (_hAccTabSwitch)
 			::DestroyAcceleratorTable(_hAccTabSwitch);
 		delete [] _pAccelArray;
-	};
+	}
 	void init(HMENU hMenu, HWND menuParent) {
 		_hAccelMenu = hMenu;
 		_hMenuParent = menuParent;
 		updateShortcuts();
-	};
-	HACCEL getAccTable() const {return _hAccTable;};
-	HACCEL getIncrFindAccTable() const { return _hIncFindAccTab; };
-	HACCEL getFindAccTable() const { return _hFindAccTab; };
-	HACCEL getTabSwitchAccTable() const { return _hAccTabSwitch; };
+	}
+	HACCEL getAccTable() const {return _hAccTable;}
+	HACCEL getIncrFindAccTable() const { return _hIncFindAccTab; }
+	HACCEL getFindAccTable() const { return _hFindAccTab; }
+	HACCEL getTabSwitchAccTable() const { return _hAccTabSwitch; }
 
 	void updateShortcuts();
 	void updateFullMenu();
@@ -389,7 +390,7 @@ private:
 	ACCEL *_pAccelArray = nullptr;
 	int _nbAccelItems = 0;
 
-	void updateMenuItemByCommand(const CommandShortcut& csc);
+	void updateMenuItemByCommand(const CommandShortcut& csc) const;
 };
 
 class ScintillaAccelerator {	//Handles accelerator keys for scintilla
@@ -397,11 +398,11 @@ public:
 	ScintillaAccelerator() = default;
 	void init(std::vector<HWND> * vScintillas, HMENU hMenu, HWND menuParent);
 	void updateKeys();
-	size_t nbScintillas() { return _vScintillas.size(); };
+	size_t nbScintillas() const { return _vScintillas.size(); }
 private:
 	HMENU _hAccelMenu = nullptr;
 	HWND _hMenuParent = nullptr;
 	std::vector<HWND> _vScintillas;
 
-	void updateMenuItemByID(const ScintillaKeyMap& skm, int id);
+	void updateMenuItemByID(const ScintillaKeyMap& skm, int id) const;
 };

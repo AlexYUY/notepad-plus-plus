@@ -3,8 +3,10 @@
  **/
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <compare>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,10 +41,10 @@ public:
 	[[nodiscard]] Sci::Position Length() const noexcept {
 		return s.length();
 	}
-	char CharAt(Sci::Position index) const override {
+	[[nodiscard]] char CharAt(Sci::Position index) const override {
 		return s.at(index);
 	}
-	Sci::Position MovePositionOutsideChar(Sci::Position pos, [[maybe_unused]] Sci::Position moveDir) const noexcept override {
+	[[nodiscard]] Sci::Position MovePositionOutsideChar(Sci::Position pos, [[maybe_unused]] Sci::Position moveDir) const noexcept override {
 		return pos;
 	}
 	[[nodiscard]] std::string GetCharRange(Sci::Position position, Sci::Position lengthRetrieve) const {

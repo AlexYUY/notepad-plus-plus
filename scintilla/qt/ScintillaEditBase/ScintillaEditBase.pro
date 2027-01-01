@@ -11,9 +11,9 @@ equals(QT_MAJOR_VERSION, 6): QT += core5compat
 TARGET = ScintillaEditBase
 TEMPLATE = lib
 CONFIG += lib_bundle
-CONFIG += c++1z
+CONFIG += c++20
 
-VERSION = 5.5.1
+VERSION = 5.7.0
 
 SOURCES += \
     PlatQt.cpp \
@@ -100,7 +100,7 @@ CONFIG(release, debug|release) {
     DEFINES += NDEBUG=1
 }
 
-DESTDIR = ../../bin
+DESTDIR = $$_PRO_FILE_PWD_/../../bin
 
 macx {
 	QMAKE_LFLAGS_SONAME = -Wl,-install_name,@executable_path/../Frameworks/

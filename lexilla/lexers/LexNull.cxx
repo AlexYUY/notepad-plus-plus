@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #include <string>
 #include <string_view>
@@ -38,4 +37,4 @@ static void ColouriseNullDoc(Sci_PositionU startPos, Sci_Position length, int, W
 	}
 }
 
-LexerModule lmNull(SCLEX_NULL, ColouriseNullDoc, "null");
+extern const LexerModule lmNull(SCLEX_NULL, ColouriseNullDoc, "null");

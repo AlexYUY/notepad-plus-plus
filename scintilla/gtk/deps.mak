@@ -276,7 +276,8 @@ Editor.o: \
 	../src/MarginView.h \
 	../src/EditView.h \
 	../src/Editor.h \
-	../src/ElapsedPeriod.h
+	../src/ElapsedPeriod.h \
+	../src/RunThreads.h
 EditView.o: \
 	../src/EditView.cxx \
 	../include/ScintillaTypes.h \
@@ -313,7 +314,8 @@ EditView.o: \
 	../src/EditModel.h \
 	../src/MarginView.h \
 	../src/EditView.h \
-	../src/ElapsedPeriod.h
+	../src/ElapsedPeriod.h \
+	../src/RunThreads.h
 Geometry.o: \
 	../src/Geometry.cxx \
 	../src/Geometry.h
@@ -323,6 +325,7 @@ Indicator.o: \
 	../src/Debugging.h \
 	../src/Geometry.h \
 	../src/Platform.h \
+	../src/CharacterType.h \
 	../src/Indicator.h \
 	../src/XPM.h
 KeyMap.o: \
@@ -421,6 +424,7 @@ PositionCache.o: \
 	../src/PositionCache.h
 RESearch.o: \
 	../src/RESearch.cxx \
+	../src/CharacterType.h \
 	../src/Position.h \
 	../src/CharClassify.h \
 	../src/RESearch.h
@@ -517,4 +521,5 @@ XPM.o: \
 	../src/Debugging.h \
 	../src/Geometry.h \
 	../src/Platform.h \
+	../src/CharacterType.h \
 	../src/XPM.h

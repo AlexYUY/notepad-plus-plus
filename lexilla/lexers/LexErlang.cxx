@@ -14,7 +14,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #include <string>
 #include <string_view>
@@ -32,16 +31,18 @@
 
 using namespace Lexilla;
 
-static int is_radix(int radix, int ch) {
+namespace {
+
+int is_radix(int radix, int ch) {
 	int digit;
 
 	if (36 < radix || 2 > radix)
 		return 0;
 
-	if (isdigit(ch)) {
+	if (IsADigit(ch)) {
 		digit = ch - '0';
-	} else if (isalnum(ch)) {
-		digit = toupper(ch) - 'A' + 10;
+	} else if (IsAlphaNumeric(ch)) {
+		digit = MakeUpperCase(ch) - 'A' + 10;
 	} else {
 		return 0;
 	}
@@ -73,11 +74,11 @@ typedef enum {
 	PREPROCESSOR
 } atom_parse_state_t;
 
-static inline bool IsAWordChar(const int ch) {
-	return (ch < 0x80) && (ch != ' ') && (isalnum(ch) || ch == '_');
+inline bool IsAWordChar(const int ch) {
+	return (ch < 0x80) && (ch != ' ') && (IsAlphaNumeric(ch) || ch == '_');
 }
 
-static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
+void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int initStyle,
 								WordList *keywordlists[], Accessor &styler) {
 
 	StyleContext sc(startPos, length, initStyle, styler);
@@ -119,6 +120,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 				}
 				// V--- Falling through!
 				// Falls through.
+				[[fallthrough]];
 				case COMMENT_FUNCTION : {
 					if (sc.ch != '%') {
 						to_late_to_comment = true;
@@ -132,6 +134,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 				}
 				// V--- Falling through!
 				// Falls through.
+				[[fallthrough]];
 				case COMMENT_MODULE : {
 					if (parse_state != COMMENT) {
 						// Search for comment documentation
@@ -156,7 +159,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 				// V--- Falling through!
 				case COMMENT_DOC_MACRO : {
 
-					if (!isalnum(sc.ch)) {
+					if (!IsAlphaNumeric(sc.ch)) {
 						// Try to match documentation comment
 						sc.GetCurrent(cur, sizeof(cur));
 
@@ -197,7 +200,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 							parse_state = STATE_NULL;
 						} else {
 							sc.Forward();
-							if (isalnum(sc.ch) || (sc.ch == '\''))  {
+							if (IsAlphaNumeric(sc.ch) || (sc.ch == '\''))  {
 								sc.GetCurrent(cur, sizeof(cur));
 								sc.ChangeState(SCE_ERLANG_MODULES);
 								sc.SetState(SCE_ERLANG_MODULES);
@@ -267,7 +270,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 				case RECORD_START : {
 					if ('\'' == sc.ch) {
 						parse_state = RECORD_QUOTED;
-					} else if (isalpha(sc.ch) && islower(sc.ch)) {
+					} else if (IsUpperOrLowerCase(sc.ch) && IsLowerCase(sc.ch)) {
 						parse_state = RECORD_UNQUOTED;
 					} else { // error
 						sc.SetState(SCE_ERLANG_DEFAULT);
@@ -296,7 +299,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 				case MACRO_START : {
 					if ('\'' == sc.ch) {
 						parse_state = MACRO_QUOTED;
-					} else if (isalpha(sc.ch)) {
+					} else if (IsUpperOrLowerCase(sc.ch)) {
 						parse_state = MACRO_UNQUOTED;
 					} else { // error
 						sc.SetState(SCE_ERLANG_DEFAULT);
@@ -324,7 +327,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 			/* Numerics ------------------------------------------------------*/
 			/* Simple integer */
 				case NUMERAL_START : {
-					if (isdigit(sc.ch)) {
+					if (IsADigit(sc.ch)) {
 						radix_digits *= 10;
 						radix_digits += sc.ch - '0'; // Assuming ASCII here!
 					} else if ('#' == sc.ch) {
@@ -334,7 +337,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 						} else {
 							parse_state = NUMERAL_BASE_VALUE;
 						}
-					} else if ('.' == sc.ch && isdigit(sc.chNext)) {
+					} else if ('.' == sc.ch && IsADigit(sc.chNext)) {
 						radix_digits = 0;
 						parse_state = NUMERAL_FLOAT;
 					} else if ('e' == sc.ch || 'E' == sc.ch) {
@@ -353,7 +356,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 					if (!is_radix(radix_digits,sc.ch)) {
 						radix_digits = 0;
 
-						if (!isalnum(sc.ch))
+						if (!IsAlphaNumeric(sc.ch))
 							sc.ChangeState(SCE_ERLANG_NUMBER);
 
 						sc.SetState(SCE_ERLANG_DEFAULT);
@@ -366,7 +369,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 					if ('e' == sc.ch || 'E' == sc.ch) {
 						exponent_digits = 0;
 						parse_state = NUMERAL_EXPONENT;
-					} else if (!isdigit(sc.ch)) {
+					} else if (!IsADigit(sc.ch)) {
 						sc.ChangeState(SCE_ERLANG_NUMBER);
 						sc.SetState(SCE_ERLANG_DEFAULT);
 						parse_state = STATE_NULL;
@@ -376,9 +379,9 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 			/* Exponent, either integer or float (xEyy, x.yyEzzz) */
 				case NUMERAL_EXPONENT : {
 					if (('-' == sc.ch || '+' == sc.ch)
-							&& (isdigit(sc.chNext))) {
+							&& (IsADigit(sc.chNext))) {
 						sc.Forward();
-					} else if (!isdigit(sc.ch)) {
+					} else if (!IsADigit(sc.ch)) {
 						if (0 < exponent_digits)
 							sc.ChangeState(SCE_ERLANG_NUMBER);
 						sc.SetState(SCE_ERLANG_DEFAULT);
@@ -485,13 +488,13 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 			}
 
 			if (no_new_state) {
-				if (isdigit(sc.ch)) {
+				if (IsADigit(sc.ch)) {
 					parse_state = NUMERAL_START;
 					radix_digits = sc.ch - '0';
 					sc.SetState(SCE_ERLANG_UNKNOWN);
-				} else if (isupper(sc.ch) || '_' == sc.ch) {
+				} else if (IsUpperCase(sc.ch) || '_' == sc.ch) {
 					sc.SetState(SCE_ERLANG_VARIABLE);
-				} else if (isalpha(sc.ch)) {
+				} else if (IsUpperOrLowerCase(sc.ch)) {
 					parse_state = ATOM_UNQUOTED;
 					sc.SetState(SCE_ERLANG_UNKNOWN);
 				} else if (isoperator(static_cast<char>(sc.ch))
@@ -505,7 +508,7 @@ static void ColouriseErlangDoc(Sci_PositionU startPos, Sci_Position length, int 
 	sc.Complete();
 }
 
-static int ClassifyErlangFoldPoint(
+int ClassifyErlangFoldPoint(
 	Accessor &styler,
 	int styleNext,
 	Sci_Position keyword_start
@@ -528,7 +531,7 @@ static int ClassifyErlangFoldPoint(
 	return lev;
 }
 
-static void FoldErlangDoc(
+void FoldErlangDoc(
 	Sci_PositionU startPos, Sci_Position length, int initStyle,
 	WordList** /*keywordlists*/, Accessor &styler
 ) {
@@ -613,7 +616,7 @@ static void FoldErlangDoc(
 					| (styler.LevelAt(currentLine) & ~SC_FOLDLEVELNUMBERMASK));
 }
 
-static const char * const erlangWordListDesc[] = {
+const char * const erlangWordListDesc[] = {
 	"Erlang Reserved words",
 	"Erlang BIFs",
 	"Erlang Preprocessor",
@@ -623,7 +626,9 @@ static const char * const erlangWordListDesc[] = {
 	0
 };
 
-LexerModule lmErlang(
+}
+
+extern const LexerModule lmErlang(
 	SCLEX_ERLANG,
 	ColouriseErlangDoc,
 	"erlang",

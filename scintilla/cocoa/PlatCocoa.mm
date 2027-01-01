@@ -20,10 +20,13 @@
 #include <cmath>
 
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 #include <map>
 #include <optional>
+#include <algorithm>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -106,7 +109,7 @@ public:
 	FontQuartz(const FontParameters &fp) {
 		style = std::make_unique<QuartzTextStyle>();
 		// Create the font with attributes
-		QuartzFont font(fp.faceName, strlen(fp.faceName), fp.size, fp.weight, fp.italic);
+		QuartzFont font(fp.faceName, strlen(fp.faceName), fp.size, fp.weight, fp.stretch, fp.italic);
 		CTFontRef fontRef = font.getFontID();
 		style->setFontRef(fontRef, fp.characterSet);
 	}
@@ -1980,11 +1983,10 @@ void ListBoxImpl::Create(Window & /*parent*/, int /*ctrlID*/, Scintilla::Interna
 
 	table.target = ds;
 	table.doubleAction = @selector(doubleClick:);
-	table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleSourceList;
+	table.style = NSTableViewStyleSourceList;
+	table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
 
-	if (@available(macOS 11.0, *)) {
-		[table setStyle: NSTableViewStylePlain];
-	}
+	[table setStyle: NSTableViewStylePlain];
 
 	wid = (__bridge_retained WindowID)winLB;
 }
@@ -2017,12 +2019,7 @@ PRectangle ListBoxImpl::GetDesiredRect() {
 	rcDesired = GetPosition();
 
 	CGFloat itemHeight;
-	if (@available(macOS 11.0, *)) {
-		itemHeight = table.rowHeight;
-	} else {
-		// There appears to be an extra pixel above and below the row contents
-		itemHeight = table.rowHeight + 2;
-	}
+	itemHeight = table.rowHeight;
 
 	int rows = Length();
 	if ((rows == 0) || (rows > desiredVisibleRows))

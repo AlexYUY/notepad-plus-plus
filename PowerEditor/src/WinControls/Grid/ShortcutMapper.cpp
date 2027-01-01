@@ -16,15 +16,32 @@
 
 
 #include "ShortcutMapper.h"
-#include "Notepad_plus.h"
 
+#include <windows.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "BabyGrid.h"
+#include "Common.h"
+#include "ContextMenu.h"
+#include "NppDarkMode.h"
+#include "Parameters.h"
+#include "PluginInterface.h"
+#include "ShortcutMapper_rc.h"
+#include "Window.h"
+#include "dpiManagerV2.h"
+#include "localization.h"
+#include "menuCmdID.h"
+#include "resource.h"
+#include "shortcut.h"
 
 using namespace std;
 
 void ShortcutMapper::initTabs()
 {
 	_hTabCtrl = ::GetDlgItem(_hSelf, IDC_BABYGRID_TABBAR);
-	NppDarkMode::subclassTabControl(_hTabCtrl);
 	TCITEM tie{};
 	tie.mask = TCIF_TEXT;
 
@@ -90,6 +107,48 @@ wstring ShortcutMapper::getTabString(size_t i) const
 	}
 }
 
+void ShortcutMapper::setFontColRowMetrics()
+{
+	destroyFont();
+
+	const auto fontSize = NppParameters::getInstance().getDlgFontSize();
+
+	LOGFONT lf{};
+	if (auto* hFont = reinterpret_cast<HFONT>(::SendMessage(_hSelf, WM_GETFONT, 0, 0));
+		hFont != nullptr && ::GetObjectW(hFont, sizeof(LOGFONT), &lf) != sizeof(LOGFONT))
+	{
+		lf = _dpiManager.getDefaultGUIFontForDpi();
+	}
+
+	lf.lfHeight = _dpiManager.scaleFont(DPIManagerV2::scaleFontForFactor(fontSize + 1));
+	_hGridFonts.at(GFONT_ROWS) = ::CreateFontIndirectW(&lf);
+	lf.lfHeight = _dpiManager.scaleFont(DPIManagerV2::scaleFontForFactor(fontSize + 3));
+	lf.lfWeight = FW_BOLD;
+	_hGridFonts.at(GFONT_HEADER) = ::CreateFontIndirectW(&lf);
+
+	_babygrid.setHeaderFont(_hGridFonts.at(GFONT_HEADER));
+	_babygrid.setRowFont(_hGridFonts.at(GFONT_ROWS));
+
+	const int padding = _dpiManager.scale(3);
+	const int width = DPIManagerV2::getFontDigitWidth(_babygrid.getHSelf(), _hGridFonts.at(GFONT_HEADER));
+	const size_t height = DPIManagerV2::getFontAdjustedHeight(_babygrid.getHSelf(), _hGridFonts.at(GFONT_HEADER));
+
+	_babygrid.setColWidth(0, width * 3 + padding); // Force the first col to be small, others col will be automatically sized
+	_babygrid.setHeaderHeight(height);
+	_babygrid.setRowHeight(height);
+}
+
+void ShortcutMapper::destroyFont() noexcept
+{
+	for (auto& hFont : _hGridFonts)
+	{
+		if (hFont != nullptr)
+		{
+			::DeleteObject(hFont);
+			hFont = nullptr;
+		}
+	}
+}
 
 void ShortcutMapper::initBabyGrid()
 {
@@ -100,28 +159,18 @@ void ShortcutMapper::initBabyGrid()
 	_lastCursorRow.resize(5, 1);
 
 	_hGridFonts.resize(MAX_GRID_FONTS);
-	LOGFONT lf{ _dpiManager.getDefaultGUIFontForDpi() };
-	lf.lfHeight = _dpiManager.scaleFont(10);
-	_hGridFonts.at(GFONT_ROWS) = ::CreateFontIndirect(&lf);
-	lf.lfHeight = _dpiManager.scaleFont(12);
-	lf.lfWeight = FW_BOLD;
-	_hGridFonts.at(GFONT_HEADER) = ::CreateFontIndirect(&lf);
 	
 	_babygrid.init(_hInst, _hSelf, IDD_BABYGRID_ID1);
 
 	NppDarkMode::setDarkScrollBar(_babygrid.getHSelf());
 
-	_babygrid.setHeaderFont(_hGridFonts.at(GFONT_HEADER));
-	_babygrid.setRowFont(_hGridFonts.at(GFONT_ROWS));
-	
 	_babygrid.reSizeToWH(rect);
 	_babygrid.hideCursor();
 	_babygrid.makeColAutoWidth(true);
 	_babygrid.setAutoRow(true);
 	_babygrid.setColsNumbered(false);
-	_babygrid.setColWidth(0, _dpiManager.scale(30));  // Force the first col to be small, others col will be automatically sized
-	_babygrid.setHeaderHeight(_dpiManager.scale(21));
-	_babygrid.setRowHeight(_dpiManager.scale(21));
+
+	setFontColRowMetrics();
 
 	if (NppDarkMode::isEnabled())
 	{
@@ -132,10 +181,10 @@ void ShortcutMapper::initBabyGrid()
 		_babygrid.setUnprotectColor(NppDarkMode::getBackgroundColor());
 		_babygrid.setTitleColor(NppDarkMode::getBackgroundColor());
 
-		_babygrid.setBackgroundColor(NppDarkMode::getDarkerBackgroundColor());
+		_babygrid.setBackgroundColor(NppDarkMode::getDlgBackgroundColor());
 
 		_babygrid.setHighlightColor(NppDarkMode::getHotBackgroundColor());
-		_babygrid.setHighlightColorNoFocus(NppDarkMode::getSofterBackgroundColor());
+		_babygrid.setHighlightColorNoFocus(NppDarkMode::getCtrlBackgroundColor());
 		_babygrid.setProtectColor(NppDarkMode::getErrorBackgroundColor());
 		_babygrid.setHighlightColorProtect(RGB(244, 10, 20));
 		_babygrid.setHighlightColorProtectNoFocus(RGB(230, 100, 110));
@@ -172,11 +221,10 @@ void ShortcutMapper::initBabyGrid()
 
 wstring ShortcutMapper::getTextFromCombo(HWND hCombo)
 {
-	const int NB_MAX(128);
-	wchar_t str[NB_MAX](L"\0");
+	constexpr size_t NB_MAX = 128;
+	wchar_t str[NB_MAX]{};
 	::SendMessage(hCombo, WM_GETTEXT, NB_MAX, reinterpret_cast<LPARAM>(str));
-	wstring res(str);
-	return stringToLower(res);
+	return stringToLower(str);
 }
 
 bool ShortcutMapper::isFilterValid(Shortcut sc)
@@ -189,15 +237,15 @@ bool ShortcutMapper::isFilterValid(Shortcut sc)
 	if (filterSize == 0)
 		return true;
 
-	wstring shortcut_name = stringToLower(string2wstring(sc.getName(), CP_UTF8));
-	wstring shortcut_value = stringToLower(string2wstring(sc.toString(), CP_UTF8));
+	std::wstring shortcut_name = stringToLower(sc.getName());
+	std::wstring shortcut_value = stringToLower(sc.toString());
 
 	for (size_t i = 0; i < filterSize; ++i)
 	{
-		wstring filterWord = _shortcutFilter.at(i);
+		std::wstring filterWord = _shortcutFilter.at(i);
 		// every word must be matched by keycombo or name
-		if (shortcut_name.find(filterWord) == std::string::npos &&
-			shortcut_value.find(filterWord) == std::string::npos)
+		if (shortcut_name.find(filterWord) == std::wstring::npos &&
+			shortcut_value.find(filterWord) == std::wstring::npos)
 			return false;
 	}
 	return true;
@@ -213,17 +261,17 @@ bool ShortcutMapper::isFilterValid(PluginCmdShortcut sc)
 	if (filterSize == 0)
 		return true;
 
-	wstring shortcut_name = stringToLower(string2wstring(sc.getName(), CP_UTF8));
-	wstring shortcut_value = stringToLower(string2wstring(sc.toString(), CP_UTF8));
-	wstring module_name = stringToLower(string2wstring(sc.getModuleName(), CP_UTF8));
+	std::wstring shortcut_name = stringToLower(sc.getName());
+	std::wstring shortcut_value = stringToLower(sc.toString());
+	std::wstring module_name = stringToLower(sc.getModuleName());
 	
 	for (size_t i = 0; i < filterSize; ++i)
 	{
-		wstring filterWord = _shortcutFilter.at(i);
+		std::wstring filterWord = _shortcutFilter.at(i);
 		// every word must be matched by keycombo or name or plugin name
-		if (shortcut_name.find(filterWord) == std::string::npos &&
-			shortcut_value.find(filterWord) == std::string::npos &&
-			module_name.find(filterWord) == std::string::npos)
+		if (shortcut_name.find(filterWord) == std::wstring::npos &&
+			shortcut_value.find(filterWord) == std::wstring::npos &&
+			module_name.find(filterWord) == std::wstring::npos)
 			return false;
 	}
 	return true;
@@ -239,15 +287,15 @@ bool ShortcutMapper::isFilterValid(ScintillaKeyMap sc)
 	if (filterSize == 0)
 		return true;
 
-	wstring shortcut_name = stringToLower(string2wstring(sc.getName(), CP_UTF8));
-	wstring shortcut_value = stringToLower(string2wstring(sc.toString(), CP_UTF8));
+	std::wstring shortcut_name = stringToLower(sc.getName());
+	std::wstring shortcut_value = stringToLower(sc.toString());
 
 	for (size_t i = 0; i < filterSize; ++i)
 	{
-		wstring filterWord = _shortcutFilter.at(i);
+		std::wstring filterWord = _shortcutFilter.at(i);
 		// every word must be matched by keycombo or name
-		if (shortcut_name.find(filterWord) == std::string::npos &&
-			shortcut_value.find(filterWord) == std::string::npos)
+		if (shortcut_name.find(filterWord) == std::wstring::npos &&
+			shortcut_value.find(filterWord) == std::wstring::npos)
 			return false;
 	}
 	return true;
@@ -340,9 +388,9 @@ void ShortcutMapper::fillOutBabyGrid()
 					if (findKeyConflicts(nullptr, cshortcuts[i].getKeyCombo(), i))
 						isMarker = _babygrid.setMarker(true);
 
-					_babygrid.setText(cs_index, 1, string2wstring(cshortcuts[i].getName(), CP_UTF8).c_str());
+					_babygrid.setText(cs_index, 1, cshortcuts[i].getName());
 					if (cshortcuts[i].isEnabled()) //avoid empty strings for better performance
-						_babygrid.setText(cs_index, 2, string2wstring(cshortcuts[i].toString(), CP_UTF8).c_str());
+						_babygrid.setText(cs_index, 2, cshortcuts[i].toString().c_str());
 
 					_babygrid.setText(cs_index, 3, cshortcuts[i].getCategory());
 
@@ -370,9 +418,9 @@ void ShortcutMapper::fillOutBabyGrid()
 					if (findKeyConflicts(nullptr, cshortcuts[i].getKeyCombo(), i))
 						isMarker = _babygrid.setMarker(true);
 
-					_babygrid.setText(cs_index, 1, string2wstring(cshortcuts[i].getName(), CP_UTF8).c_str());
+					_babygrid.setText(cs_index, 1, cshortcuts[i].getName());
 					if (cshortcuts[i].isEnabled()) //avoid empty strings for better performance
-						_babygrid.setText(cs_index, 2, string2wstring(cshortcuts[i].toString(), CP_UTF8).c_str());
+						_babygrid.setText(cs_index, 2, cshortcuts[i].toString().c_str());
 	
 					if (isMarker)
 						isMarker = _babygrid.setMarker(false);
@@ -399,9 +447,9 @@ void ShortcutMapper::fillOutBabyGrid()
 					if (findKeyConflicts(nullptr, cshortcuts[i].getKeyCombo(), i))
 						isMarker = _babygrid.setMarker(true);
 
-					_babygrid.setText(cs_index, 1, string2wstring(cshortcuts[i].getName(), CP_UTF8).c_str());
+					_babygrid.setText(cs_index, 1, cshortcuts[i].getName());
 					if (cshortcuts[i].isEnabled()) //avoid empty strings for better performance
-						_babygrid.setText(cs_index, 2, string2wstring(cshortcuts[i].toString(), CP_UTF8).c_str());
+						_babygrid.setText(cs_index, 2, cshortcuts[i].toString().c_str());
 	
 					if (isMarker)
 						isMarker = _babygrid.setMarker(false);
@@ -429,10 +477,10 @@ void ShortcutMapper::fillOutBabyGrid()
 					if (findKeyConflicts(nullptr, cshortcuts[i].getKeyCombo(), i))
 						isMarker = _babygrid.setMarker(true);
 
-					_babygrid.setText(cs_index, 1, string2wstring(cshortcuts[i].getName(), CP_UTF8).c_str());
+					_babygrid.setText(cs_index, 1, cshortcuts[i].getName());
 					if (cshortcuts[i].isEnabled()) //avoid empty strings for better performance
-						_babygrid.setText(cs_index, 2, string2wstring(cshortcuts[i].toString(), CP_UTF8).c_str());
-					_babygrid.setText(cs_index, 3, string2wstring(cshortcuts[i].getModuleName(), CP_UTF8).c_str());
+						_babygrid.setText(cs_index, 2, cshortcuts[i].toString().c_str());
+					_babygrid.setText(cs_index, 3, cshortcuts[i].getModuleName());
 	
 					if (isMarker)
 						isMarker = _babygrid.setMarker(false);
@@ -469,9 +517,9 @@ void ShortcutMapper::fillOutBabyGrid()
 						}
 					}
 
-					_babygrid.setText(cs_index, 1, string2wstring(cshortcuts[i].getName(), CP_UTF8).c_str());
+					_babygrid.setText(cs_index, 1, cshortcuts[i].getName());
 					if (cshortcuts[i].isEnabled()) //avoid empty strings for better performance
-						_babygrid.setText(cs_index, 2, string2wstring(cshortcuts[i].toString(), CP_UTF8).c_str());
+						_babygrid.setText(cs_index, 2, cshortcuts[i].toString().c_str());
 	
 					if (isMarker)
 						isMarker = _babygrid.setMarker(false);
@@ -499,11 +547,11 @@ void ShortcutMapper::resizeDialogElements()
 {
 	constexpr auto getRcWidth = [](const RECT& rc) -> int {
 		return rc.right - rc.left;
-		};
+	};
 
 	constexpr auto getRcHeight = [](const RECT& rc) -> int {
 		return rc.bottom - rc.top;
-		};
+	};
 
 	auto setOrDeferWindowPos = [](HDWP hWinPosInfo, HWND hWnd, HWND hWndInsertAfter, int x, int y, int cx, int cy, UINT uFlags) -> HDWP {
 		if (hWinPosInfo != nullptr)
@@ -512,7 +560,7 @@ void ShortcutMapper::resizeDialogElements()
 		}
 		::SetWindowPos(hWnd, hWndInsertAfter, x, y, cx, cy, uFlags);
 		return nullptr;
-		};
+	};
 
 	constexpr UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
 
@@ -544,6 +592,13 @@ void ShortcutMapper::resizeDialogElements()
 	::GetWindowRect(hFilterEdit, &rcFilterEdit);
 	::MapWindowPoints(nullptr, _hSelf, reinterpret_cast<LPPOINT>(&rcFilterEdit), 2);
 
+	RECT rcFilterClearBtn{};
+	HWND hFilterClearBtn = ::GetDlgItem(_hSelf, IDC_BABYGRID_FILTER_CLEAR);
+	::GetWindowRect(hFilterClearBtn, &rcFilterClearBtn);
+
+	int clrBtnWidth = rcFilterClearBtn.right - rcFilterClearBtn.left;
+	int clrBtnHeight = rcFilterClearBtn.bottom - rcFilterClearBtn.top;
+
 	RECT rcInfo{};
 	HWND hInfo = ::GetDlgItem(_hSelf, IDC_BABYGRID_INFO);
 	::GetWindowRect(hInfo, &rcInfo);
@@ -563,7 +618,7 @@ void ShortcutMapper::resizeDialogElements()
 	const int heightFilter = getRcHeight(rcFilterEdit);
 	const int heightInfo = getRcHeight(rcInfo);
 
-	constexpr int nCtrls = 7;
+	constexpr int nCtrls = 8;
 	auto hdwp = ::BeginDeferWindowPos(nCtrls);
 
 	hdwp = setOrDeferWindowPos(hdwp, hModBtn, nullptr, center - gapBtnHalf - wBtn * 2 - gapBtn, rcClient.bottom, 0, 0, SWP_NOSIZE | flags);
@@ -573,7 +628,8 @@ void ShortcutMapper::resizeDialogElements()
 
 	rcClient.bottom -= (gapBtnEdit + heightFilter);
 	hdwp = setOrDeferWindowPos(hdwp, hStatic, nullptr, rcClient.left, rcClient.bottom + gapBtnEdit / 2, 0, 0, SWP_NOSIZE | flags);
-	hdwp = setOrDeferWindowPos(hdwp, hFilterEdit, nullptr, rcFilterEdit.left, rcClient.bottom, rcClient.right - rcFilterEdit.left, heightFilter, flags);
+	hdwp = setOrDeferWindowPos(hdwp, hFilterEdit, nullptr, rcFilterEdit.left, rcClient.bottom, rcClient.right - rcFilterEdit.left - clrBtnWidth, heightFilter, flags);
+	hdwp = setOrDeferWindowPos(hdwp, hFilterClearBtn, nullptr, rcClient.right - clrBtnWidth + 2, rcClient.bottom, clrBtnWidth, clrBtnHeight, SWP_NOSIZE | flags);
 	hdwp = setOrDeferWindowPos(hdwp, hInfo, nullptr, rcClient.left, rcClient.bottom - gapBtnEdit - heightInfo, getRcWidth(rcClient), heightInfo, flags);
 
 	if (hdwp)
@@ -616,13 +672,13 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 
 		case WM_CTLCOLOREDIT:
 		{
-			return NppDarkMode::onCtlColorSofter(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorCtrl(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_CTLCOLORDLG:
 		case WM_CTLCOLORSTATIC:
 		{
-			return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_PRINTCLIENT:
@@ -653,8 +709,7 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 
 		case WM_DESTROY:
 		{
-			for (const HFONT & hFont : _hGridFonts)
-				::DeleteObject(hFont);
+			destroyFont();
 
 			_hGridFonts.clear();
 			_hGridFonts.shrink_to_fit();
@@ -733,28 +788,7 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 			const UINT prevDpi = _dpiManager.getDpi();
 			_dpiManager.setDpiWP(wParam);
 
-			for (auto& hFont : _hGridFonts)
-			{
-				if (hFont != nullptr)
-				{
-					::DeleteObject(hFont);
-					hFont = nullptr;
-				}
-			}
-
-			LOGFONT lf{ _dpiManager.getDefaultGUIFontForDpi() };
-			lf.lfHeight = _dpiManager.scaleFont(10);
-			_hGridFonts.at(GFONT_ROWS) = ::CreateFontIndirect(&lf);
-			lf.lfHeight = _dpiManager.scaleFont(12);
-			lf.lfWeight = FW_BOLD;
-			_hGridFonts.at(GFONT_HEADER) = ::CreateFontIndirect(&lf);
-
-			_babygrid.setHeaderFont(_hGridFonts.at(GFONT_HEADER));
-			_babygrid.setRowFont(_hGridFonts.at(GFONT_ROWS));
-
-			_babygrid.setColWidth(0, _dpiManager.scale(30));
-			_babygrid.setHeaderHeight(_dpiManager.scale(21));
-			_babygrid.setRowHeight(_dpiManager.scale(21));
+			setFontColRowMetrics();
 
 			const LONG padding = _dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER);
 			_szBorder.cx = (_dpiManager.getSystemMetricsForDpi(SM_CXFRAME) + padding) * 2;
@@ -888,7 +922,7 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 							shortcut._isShift = FALSE;
 							shortcut._key = '\0';
 
-							::SendMessage(_hParent, NPPM_INTERNAL_PLUGINSHORTCUTMOTIFIED, cmdID, reinterpret_cast<LPARAM>(&shortcut));
+							::SendMessage(_hParent, NPPM_INTERNAL_PLUGINSHORTCUTMODIFIED, cmdID, reinterpret_cast<LPARAM>(&shortcut));
 							nppParam.setShortcutDirty();
 						}
 						break;
@@ -1025,7 +1059,7 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 								shortcut._isShift = pcsc.getKeyCombo()._isShift;
 								shortcut._key = pcsc.getKeyCombo()._key;
 
-								::SendMessage(_hParent, NPPM_INTERNAL_PLUGINSHORTCUTMOTIFIED, cmdID, reinterpret_cast<LPARAM>(&shortcut));
+								::SendMessage(_hParent, NPPM_INTERNAL_PLUGINSHORTCUTMODIFIED, cmdID, reinterpret_cast<LPARAM>(&shortcut));
 								nppParam.setShortcutDirty();
 							}
 						}
@@ -1122,7 +1156,7 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 									ms.setID(ms.getID() - 1);	//shift all IDs
 									theMacros[i] = ms;
 
-									// Ajust menu items
+									// Adjust menu items
 									MenuItemUnit& miu = macroMenu.getItemFromIndex(i);
 									miu._cmdID -= 1;	//shift all IDs
 								}
@@ -1178,7 +1212,7 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 									uc.setID(uc.getID() - 1);	//shift all IDs
 									theUserCmds[i] = uc;
 
-									// Ajust menu items
+									// Adjust menu items
 									MenuItemUnit& miu = runMenu.getItemFromIndex(i);
 									miu._cmdID -= 1;	//shift all IDs
 								}
@@ -1361,7 +1395,13 @@ intptr_t CALLBACK ShortcutMapper::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					}
 					return TRUE;
 				}
-
+				case IDC_BABYGRID_FILTER_CLEAR:
+				{
+					HWND hFilterEdit = ::GetDlgItem(_hSelf, IDC_BABYGRID_FILTER);
+					::SetWindowText(hFilterEdit, L"");
+					::SetFocus(hFilterEdit);
+					return TRUE;
+				}
 				default:
 				{
 					break;
@@ -1416,9 +1456,9 @@ bool ShortcutMapper::findKeyConflicts(__inout_opt wstring * const keyConflictLoc
 							*keyConflictLocation += L"  |  ";
 							*keyConflictLocation += std::to_wstring(itemIndex + 1);
 							*keyConflictLocation += L"   ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].getName(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].getName();
 							*keyConflictLocation += L"  ( ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].toString(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].toString();
 							*keyConflictLocation += L" )";
 						}
 					}
@@ -1450,9 +1490,9 @@ bool ShortcutMapper::findKeyConflicts(__inout_opt wstring * const keyConflictLoc
 							*keyConflictLocation += L"  |  ";
 							*keyConflictLocation += std::to_wstring(itemIndex + 1);
 							*keyConflictLocation += L"   ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].getName(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].getName();
 							*keyConflictLocation += L"  ( ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].toString(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].toString();
 							*keyConflictLocation += L" )";
 						}
 					}
@@ -1484,9 +1524,9 @@ bool ShortcutMapper::findKeyConflicts(__inout_opt wstring * const keyConflictLoc
 							*keyConflictLocation += L"  |  ";
 							*keyConflictLocation += std::to_wstring(itemIndex + 1);
 							*keyConflictLocation += L"   ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].getName(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].getName();
 							*keyConflictLocation += L"  ( ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].toString(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].toString();
 							*keyConflictLocation += L" )";
 						}
 					}
@@ -1518,9 +1558,9 @@ bool ShortcutMapper::findKeyConflicts(__inout_opt wstring * const keyConflictLoc
 							*keyConflictLocation += L"  |  ";
 							*keyConflictLocation += std::to_wstring(itemIndex + 1);
 							*keyConflictLocation += L"   ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].getName(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].getName();
 							*keyConflictLocation += L"  ( ";
-							*keyConflictLocation += string2wstring(vShortcuts[itemIndex].toString(), CP_UTF8);
+							*keyConflictLocation += vShortcuts[itemIndex].toString();
 							*keyConflictLocation += L" )";
 						}
 					}
@@ -1558,9 +1598,9 @@ bool ShortcutMapper::findKeyConflicts(__inout_opt wstring * const keyConflictLoc
 									*keyConflictLocation += L"*   ";
 								else
 									*keyConflictLocation += L"   ";
-								*keyConflictLocation += string2wstring(vShortcuts[itemIndex].getName(), CP_UTF8);
+								*keyConflictLocation += vShortcuts[itemIndex].getName();
 								*keyConflictLocation += L"  ( ";
-								*keyConflictLocation += string2wstring(vShortcuts[itemIndex].toString(sciIndex), CP_UTF8);
+								*keyConflictLocation += vShortcuts[itemIndex].toString(sciIndex);
 								*keyConflictLocation += L" )";
 							}
 						}

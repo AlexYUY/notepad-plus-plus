@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
+#include "NppConstants.h"
 #include "Common.h"
 
 
@@ -26,7 +27,7 @@ struct MenuItemUnit final
 
 	MenuItemUnit() = default;
 	MenuItemUnit(unsigned long cmdID, const std::wstring& itemName, const std::wstring& parentFolderName = std::wstring())
-		: _cmdID(cmdID), _itemName(itemName), _parentFolderName(parentFolderName){};
+		: _cmdID(cmdID), _itemName(itemName), _parentFolderName(parentFolderName) {}
 	MenuItemUnit(unsigned long cmdID, const wchar_t* itemName, const wchar_t* parentFolderName = nullptr);
 };
 
@@ -64,6 +65,8 @@ public:
 	}
 
 	void destroy();
+
+	HBITMAP _tabColorBitmaps[TAB_COLORS_COUNT]{};
 
 private:
 	HWND _hParent = NULL;

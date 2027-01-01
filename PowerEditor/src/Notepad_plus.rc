@@ -62,8 +62,9 @@ IDI_CHAMELEON_DM                ICON      "icons/dark/about/chameleon.ico"
 //IDI_JESUISCHARLIE             ICON      "icons/Je_suis_Charlie.ico"
 //IDI_GILETJAUNE                ICON      "icons/giletJaune.ico"
 //IDI_SAMESEXMARRIAGE           ICON      "icons/same-sexMarriageTaiwan.ico"
-IDI_TAIWANSSOVEREIGNTY          ICON      "icons/standard/about/logo_taiwan-grey.ico"
-IDI_TAIWANSSOVEREIGNTY_DM       ICON      "icons/dark/about/logo_taiwan-grey.ico"
+//IDI_TAIWANSSOVEREIGNTY        ICON      "icons/standard/about/logo_taiwan-grey.ico"
+//IDI_TAIWANSSOVEREIGNTY_DM     ICON      "icons/dark/about/logo_taiwan-grey.ico"
+//IDI_WITHUKRAINE               ICON      "icons/standard/about/withUkraine.ico"
 IDI_ICONABSENT                  ICON      "icons/iconAbsent.ico"
 
 //
@@ -110,7 +111,7 @@ IDI_SYNCV_ICON                  ICON      "icons/light/toolbar/regular/syncV_off
 IDI_SYNCV_DISABLE_ICON          ICON      "icons/light/toolbar/regular/syncV_dis.ico"
 IDI_SYNCH_ICON                  ICON      "icons/light/toolbar/regular/syncH_off.ico"
 IDI_SYNCH_DISABLE_ICON          ICON      "icons/light/toolbar/regular/syncH_dis.ico"
-IDI_VIEW_DOC_MAP_ICON           ICON      "icons/light/toolbar/regular/docMap_off.ico" 
+IDI_VIEW_DOC_MAP_ICON           ICON      "icons/light/toolbar/regular/docMap_off.ico"
 IDI_VIEW_DOCLIST_ICON           ICON      "icons/light/toolbar/regular/docList_off.ico"
 IDI_VIEW_FUNCLIST_ICON          ICON      "icons/light/toolbar/regular/funcList_off.ico"
 IDI_VIEW_FILEBROWSER_ICON       ICON      "icons/light/toolbar/regular/fileBrowser_off.ico"
@@ -275,7 +276,7 @@ IDI_VIEW_MONITORING_DIS_ICON_DM2   ICON      "icons/dark/toolbar/filled/monitori
 
 
 IDI_SAVED_ICON                  ICON      "icons/standard/tabbar/saved.ico"
-IDI_SAVED_DM_ICON               ICON      "icons/dark/tabbar/saved.ico"
+IDI_SAVED_DM_ICON               ICON      "icons/dark/tabbar/empty.ico"
 IDI_SAVED_ALT_ICON              ICON      "icons/standard/tabbar/saved_alt.ico"
 IDI_UNSAVED_ICON                ICON      "icons/standard/tabbar/unsaved.ico"
 IDI_UNSAVED_DM_ICON             ICON      "icons/dark/tabbar/unsaved.ico"
@@ -283,6 +284,9 @@ IDI_UNSAVED_ALT_ICON            ICON      "icons/standard/tabbar/unsaved_alt.ico
 IDI_READONLY_ICON               ICON      "icons/standard/tabbar/readonly.ico"
 IDI_READONLY_DM_ICON            ICON      "icons/dark/tabbar/readonly.ico"
 IDI_READONLY_ALT_ICON           ICON      "icons/standard/tabbar/readonly_alt.ico"
+IDI_READONLYSYS_ICON            ICON      "icons/standard/tabbar/readonly_sys.ico"
+IDI_READONLYSYS_DM_ICON         ICON      "icons/dark/tabbar/readonly_sys.ico"
+IDI_READONLYSYS_ALT_ICON        ICON      "icons/standard/tabbar/readonly_sys_alt.ico"
 IDI_MONITORING_ICON             ICON      "icons/standard/tabbar/monitoring.ico"
 IDI_MONITORING_DM_ICON          ICON      "icons/dark/tabbar/monitoring.ico"
 
@@ -327,13 +331,32 @@ IDR_FILEBROWSER                 BITMAP    "icons/standard/toolbar/fileBrowser.bm
 IDR_FILEMONITORING              BITMAP    "icons/standard/toolbar/monitoring.bmp"
 
 IDR_CLOSETAB                    ICON        "icons/standard/tabbar/closeTabButton.ico"
-IDR_CLOSETAB_INACT              ICON        "icons/standard/tabbar/closeTabButton_inact.ico"
-IDR_CLOSETAB_HOVER              ICON        "icons/standard/tabbar/closeTabButton_hover.ico"
+IDR_CLOSETAB_INACT              ICON        "icons/standard/tabbar/closeTabButton_hoverOnTab.ico"
+IDR_CLOSETAB_INACT_EMPTY        ICON        "icons/standard/tabbar/empty.ico"
+IDR_CLOSETAB_HOVERIN            ICON        "icons/standard/tabbar/closeTabButton_hoverIn.ico"
+IDR_CLOSETAB_HOVERONTAB         ICON        "icons/standard/tabbar/closeTabButton_hoverOnTab.ico"
 IDR_CLOSETAB_PUSH               ICON        "icons/standard/tabbar/closeTabButton_push.ico"
 IDR_CLOSETAB_DM                 ICON        "icons/dark/tabbar/closeTabButton.ico"
-IDR_CLOSETAB_INACT_DM           ICON        "icons/dark/tabbar/closeTabButton_inact.ico"
-IDR_CLOSETAB_HOVER_DM           ICON        "icons/dark/tabbar/closeTabButton_hover.ico"
+IDR_CLOSETAB_INACT_DM           ICON        "icons/dark/tabbar/closeTabButton.ico"
+IDR_CLOSETAB_INACT_EMPTY_DM     ICON        "icons/dark/tabbar/empty.ico"
+IDR_CLOSETAB_HOVERIN_DM         ICON        "icons/dark/tabbar/closeTabButton_hoverIn.ico"
+IDR_CLOSETAB_HOVERONTAB_DM      ICON        "icons/dark/tabbar/closeTabButton_hoverOnTab.ico"
 IDR_CLOSETAB_PUSH_DM            ICON        "icons/dark/tabbar/closeTabButton_push.ico"
+
+IDR_PINTAB                      ICON        "icons/standard/tabbar/pinTabButton.ico"
+IDR_PINTAB_INACT                ICON        "icons/standard/tabbar/pinTabButton.ico"
+IDR_PINTAB_INACT_EMPTY          ICON        "icons/standard/tabbar/empty.ico"
+IDR_PINTAB_HOVERIN              ICON        "icons/standard/tabbar/pinTabButton_pinned.ico"
+IDR_PINTAB_HOVERONTAB           ICON        "icons/standard/tabbar/pinTabButton.ico"
+IDR_PINTAB_PINNED               ICON        "icons/standard/tabbar/pinTabButton_pinned.ico"
+IDR_PINTAB_PINNEDHOVERIN        ICON        "icons/standard/tabbar/pinTabButton.ico"
+IDR_PINTAB_DM                   ICON        "icons/dark/tabbar/pinTabButton.ico"
+IDR_PINTAB_INACT_DM             ICON        "icons/dark/tabbar/pinTabButton.ico"
+IDR_PINTAB_INACT_EMPTY_DM       ICON        "icons/dark/tabbar/empty.ico"
+IDR_PINTAB_HOVERIN_DM           ICON        "icons/dark/tabbar/pinTabButton_pinned.ico"
+IDR_PINTAB_HOVERONTAB_DM        ICON        "icons/dark/tabbar/pinTabButton.ico"
+IDR_PINTAB_PINNED_DM            ICON        "icons/dark/tabbar/pinTabButton_pinned.ico"
+IDR_PINTAB_PINNEDHOVERIN_DM     ICON        "icons/dark/tabbar/pinTabButton.ico"
 
 IDR_DOCMAP_ICO                  ICON        "icons/standard/panels/tabbar/docMap.ico"
 IDR_DOCMAP_ICO2                 ICON        "icons/light/panels/tabbar/docMap.ico"
@@ -370,6 +393,26 @@ IDI_PROJECT_FILEINVALID         ICON        "icons/standard/panels/treeview/proj
 IDI_FB_ROOTOPEN                 ICON        "icons/standard/panels/treeview/fb_root_open.ico"
 IDI_FB_ROOTCLOSE                ICON        "icons/standard/panels/treeview/fb_root_close.ico"
 
+IDI_PROJECT_WORKSPACE_DM        ICON        "icons/dark/panels/treeview/project_work_space.ico"
+IDI_PROJECT_WORKSPACEDIRTY_DM   ICON        "icons/dark/panels/treeview/project_work_space_dirty.ico"
+IDI_PROJECT_PROJECT_DM          ICON        "icons/dark/panels/treeview/project_root.ico"
+IDI_PROJECT_FOLDEROPEN_DM       ICON        "icons/dark/panels/treeview/project_folder_open.ico"
+IDI_PROJECT_FOLDERCLOSE_DM      ICON        "icons/dark/panels/treeview/project_folder_close.ico"
+IDI_PROJECT_FILE_DM             ICON        "icons/dark/panels/treeview/project_file.ico"
+IDI_PROJECT_FILEINVALID_DM      ICON        "icons/dark/panels/treeview/project_file_invalid.ico"
+IDI_FB_ROOTOPEN_DM              ICON        "icons/dark/panels/treeview/fb_root_open.ico"
+IDI_FB_ROOTCLOSE_DM             ICON        "icons/dark/panels/treeview/fb_root_close.ico"
+
+IDI_PROJECT_WORKSPACE2          ICON        "icons/light/panels/treeview/project_work_space.ico"
+IDI_PROJECT_WORKSPACEDIRTY2     ICON        "icons/light/panels/treeview/project_work_space_dirty.ico"
+IDI_PROJECT_PROJECT2            ICON        "icons/light/panels/treeview/project_root.ico"
+IDI_PROJECT_FOLDEROPEN2         ICON        "icons/light/panels/treeview/project_folder_open.ico"
+IDI_PROJECT_FOLDERCLOSE2        ICON        "icons/light/panels/treeview/project_folder_close.ico"
+IDI_PROJECT_FILE2               ICON        "icons/light/panels/treeview/project_file.ico"
+IDI_PROJECT_FILEINVALID2        ICON        "icons/light/panels/treeview/project_file_invalid.ico"
+IDI_FB_ROOTOPEN2                ICON        "icons/light/panels/treeview/fb_root_open.ico"
+IDI_FB_ROOTCLOSE2               ICON        "icons/light/panels/treeview/fb_root_close.ico"
+
 IDI_FB_SELECTCURRENTFILE        ICON        "icons/standard/panels/toolbar/fb_select_current_file.ico"
 IDI_FB_FOLDALL                  ICON        "icons/standard/panels/toolbar/fb_fold_all.ico"
 IDI_FB_EXPANDALL                ICON        "icons/standard/panels/toolbar/fb_expand_all.ico"
@@ -380,6 +423,12 @@ IDI_FB_EXPANDALL_DM             ICON        "icons/dark/panels/toolbar/fb_expand
 //IDI_FUNCLIST_ROOT               ICON        "icons/standard/panels/treeview/project_file.ico" // same file as IDI_PROJECT_FILE
 IDI_FUNCLIST_NODE               ICON        "icons/standard/panels/treeview/funcList_node.ico"
 IDI_FUNCLIST_LEAF               ICON        "icons/standard/panels/treeview/funcList_leaf.ico"
+
+IDI_FUNCLIST_NODE_DM            ICON        "icons/dark/panels/treeview/funcList_node.ico"
+IDI_FUNCLIST_LEAF_DM            ICON        "icons/dark/panels/treeview/funcList_leaf.ico"
+
+IDI_FUNCLIST_NODE2              ICON        "icons/light/panels/treeview/funcList_node.ico"
+IDI_FUNCLIST_LEAF2              ICON        "icons/light/panels/treeview/funcList_leaf.ico"
 
 IDI_FUNCLIST_SORTBUTTON            ICON     "icons/standard/panels/toolbar/funclstSort.ico"
 IDI_FUNCLIST_RELOADBUTTON          ICON     "icons/standard/panels/toolbar/funclstReload.ico"
@@ -401,11 +450,12 @@ BEGIN
         BEGIN
             MENUITEM "Explorer",       IDM_FILE_OPEN_FOLDER
             MENUITEM "cmd",            IDM_FILE_OPEN_CMD
+            MENUITEM "PowerShell",     IDM_FILE_OPEN_POWERSHELL
             MENUITEM SEPARATOR
             MENUITEM "Folder as Workspace", IDM_FILE_CONTAININGFOLDERASWORKSPACE
         END
         MENUITEM "Open in &Default Viewer",          IDM_FILE_OPEN_DEFAULT_VIEWER
-        MENUITEM "Open Folder as &Workspace...",     IDM_FILE_OPENFOLDERASWORSPACE
+        MENUITEM "Open Folder as &Workspace...",     IDM_FILE_OPENFOLDERASWORKSPACE
         MENUITEM "Re&load from Disk",                IDM_FILE_RELOAD
         MENUITEM "&Save",                            IDM_FILE_SAVE
         MENUITEM "Save &As...",                      IDM_FILE_SAVEAS
@@ -417,6 +467,7 @@ BEGIN
         POPUP "Close &Multiple Documents"
         BEGIN
             MENUITEM "Close All but Active Document",    IDM_FILE_CLOSEALL_BUT_CURRENT
+            MENUITEM "Close All but Pinned Documents",   IDM_FILE_CLOSEALL_BUT_PINNED
             MENUITEM "Close All to the Left",            IDM_FILE_CLOSEALL_TOLEFT
             MENUITEM "Close All to the Right",           IDM_FILE_CLOSEALL_TORIGHT
             MENUITEM "Close All Unchanged",              IDM_FILE_CLOSEALL_UNCHANGED
@@ -494,15 +545,19 @@ BEGIN
             MENUITEM SEPARATOR
             MENUITEM "Sort Lines Lexicographically Ascending",           IDM_EDIT_SORTLINES_LEXICOGRAPHIC_ASCENDING
             MENUITEM "Sort Lines Lex. Ascending Ignoring Case",          IDM_EDIT_SORTLINES_LEXICO_CASE_INSENS_ASCENDING
+            MENUITEM "Sort Lines In Locale Order Ascending",             IDM_EDIT_SORTLINES_LOCALE_ASCENDING
             MENUITEM "Sort Lines As Integers Ascending",                 IDM_EDIT_SORTLINES_INTEGER_ASCENDING
             MENUITEM "Sort Lines As Decimals (Comma) Ascending",         IDM_EDIT_SORTLINES_DECIMALCOMMA_ASCENDING
             MENUITEM "Sort Lines As Decimals (Dot) Ascending",           IDM_EDIT_SORTLINES_DECIMALDOT_ASCENDING
+            MENUITEM "Sort Lines By Length Ascending",                   IDM_EDIT_SORTLINES_LENGTH_ASCENDING
             MENUITEM SEPARATOR
             MENUITEM "Sort Lines Lexicographically Descending",          IDM_EDIT_SORTLINES_LEXICOGRAPHIC_DESCENDING
             MENUITEM "Sort Lines Lex. Descending Ignoring Case",         IDM_EDIT_SORTLINES_LEXICO_CASE_INSENS_DESCENDING
+            MENUITEM "Sort Lines In Locale Order Descending",            IDM_EDIT_SORTLINES_LOCALE_DESCENDING
             MENUITEM "Sort Lines As Integers Descending",                IDM_EDIT_SORTLINES_INTEGER_DESCENDING
             MENUITEM "Sort Lines As Decimals (Comma) Descending",        IDM_EDIT_SORTLINES_DECIMALCOMMA_DESCENDING
             MENUITEM "Sort Lines As Decimals (Dot) Descending",          IDM_EDIT_SORTLINES_DECIMALDOT_DESCENDING
+            MENUITEM "Sort Lines By Length Descending",                  IDM_EDIT_SORTLINES_LENGTH_DESCENDING
         END
         POPUP "Co&mment/Uncomment"
         BEGIN
@@ -550,10 +605,12 @@ BEGIN
         END
         POPUP "&On Selection"
         BEGIN
-            MENUITEM "Open File",           IDM_EDIT_OPENASFILE
-            MENUITEM "Open Containing Folder in Explorer",         IDM_EDIT_OPENINFOLDER
+            MENUITEM "Open File", IDM_EDIT_OPENSELECTEDFILETOEDIT
+            MENUITEM "Open Containing Folder in Explorer", IDM_EDIT_OPENSELECTEDFILEFOLDERINEXPLORER
             MENUITEM SEPARATOR
-            MENUITEM "Search on Internet",      IDM_EDIT_SEARCHONINTERNET
+            MENUITEM "&Redact Selection █ (Shift: ●)", IDM_EDIT_REDACT_SELECTION
+            MENUITEM SEPARATOR
+            MENUITEM "Search on Internet", IDM_EDIT_SEARCHONINTERNET
             MENUITEM "Change Search Engine...", IDM_EDIT_CHANGESEARCHENGINE
         END
         MENUITEM SEPARATOR
@@ -579,8 +636,13 @@ BEGIN
         MENUITEM "Character &Panel",         IDM_EDIT_CHAR_PANEL
         MENUITEM "Clipboard &History",       IDM_EDIT_CLIPBOARDHISTORY_PANEL
         MENUITEM SEPARATOR
-        MENUITEM "&Set Read-Only",           IDM_EDIT_SETREADONLY
-        MENUITEM "Clear Read-Only Flag",     IDM_EDIT_CLEARREADONLY
+        POPUP "Read-&Only in Notepad++"
+        BEGIN
+            MENUITEM "Read-Only on Current Document",     IDM_EDIT_TOGGLEREADONLY
+            MENUITEM "Read-Only for All Documents",       IDM_EDIT_SETREADONLYFORALLDOCS
+            MENUITEM "Clear Read-Only for All Documents", IDM_EDIT_CLEARREADONLYFORALLDOCS
+        END
+        MENUITEM "Read-Only Attribute in Windows",    IDM_EDIT_TOGGLESYSTEMREADONLY
     END
 
     POPUP "&Search"
@@ -675,7 +737,7 @@ BEGIN
             MENUITEM "Paste to (Replace) Bookmarked Lines",    IDM_SEARCH_PASTEMARKEDLINES
             MENUITEM "Remove Bookmarked Lines",                IDM_SEARCH_DELETEMARKEDLINES
             MENUITEM "Remove Non-Bookmarked Lines",            IDM_SEARCH_DELETEUNMARKEDLINES
-            MENUITEM "Inverse Bookmark",                       IDM_SEARCH_INVERSEMARKS
+            MENUITEM "Inverse Bookmarks",                      IDM_SEARCH_INVERSEMARKS
         END
         MENUITEM SEPARATOR
         MENUITEM "Find characters in rang&e...",       IDM_SEARCH_FINDCHARINRANGE
@@ -683,21 +745,21 @@ BEGIN
 
     POPUP "&View"
     BEGIN
-        MENUITEM "Always on Top",              IDM_VIEW_ALWAYSONTOP
-        MENUITEM "Toggle Full Screen Mode",    IDM_VIEW_FULLSCREENTOGGLE
-        MENUITEM "Post-It",                    IDM_VIEW_POSTIT
-        MENUITEM "Distraction Free Mode",      IDM_VIEW_DISTRACTIONFREE
+        MENUITEM "Always on &Top",              IDM_VIEW_ALWAYSONTOP
+        MENUITEM "To&ggle Full Screen Mode",    IDM_VIEW_FULLSCREENTOGGLE
+        MENUITEM "&Post-It",                    IDM_VIEW_POSTIT
+        MENUITEM "D&istraction Free Mode",      IDM_VIEW_DISTRACTIONFREE
 
         MENUITEM SEPARATOR
-        POPUP "View Current File in"
+        POPUP "&View Current File in"
         BEGIN
-            MENUITEM "Firefox", IDM_VIEW_IN_FIREFOX
-            MENUITEM "Chrome", IDM_VIEW_IN_CHROME
-            MENUITEM "Edge", IDM_VIEW_IN_EDGE
-            MENUITEM "IE", IDM_VIEW_IN_IE
+            MENUITEM "&Firefox", 				IDM_VIEW_IN_FIREFOX
+            MENUITEM "&Chrome", 				IDM_VIEW_IN_CHROME
+            MENUITEM "&Edge", 					IDM_VIEW_IN_EDGE
+            MENUITEM "&IE", 					IDM_VIEW_IN_IE
         END
         MENUITEM SEPARATOR
-        POPUP "Show Symbol"
+        POPUP "Show S&ymbol"
         BEGIN
             MENUITEM "Show Space and Tab",                     IDM_VIEW_TAB_SPACE
             MENUITEM "Show End of Line",                       IDM_VIEW_EOL
@@ -708,21 +770,23 @@ BEGIN
             MENUITEM "Show Indent Guide",                      IDM_VIEW_INDENT_GUIDE
             MENUITEM "Show Wrap Symbol",                       IDM_VIEW_WRAP_SYMBOL
         END
-        POPUP "Zoom"
+        POPUP "&Zoom"
         BEGIN
             MENUITEM "Zoom &In (Ctrl+Mouse Wheel Up)",       IDM_VIEW_ZOOMIN
             MENUITEM "Zoom &Out (Ctrl+Mouse Wheel Down)",    IDM_VIEW_ZOOMOUT
-            MENUITEM "Restore Default Zoom",                 IDM_VIEW_ZOOMRESTORE
+            MENUITEM "&Restore Default Zoom",                IDM_VIEW_ZOOMRESTORE
+            MENUITEM SEPARATOR
+            MENUITEM "&Synchronize Across Views",            IDM_VIEW_ZOOM_SYNC
         END
-        POPUP "Move/Clone Current Document"
+        POPUP "&Move/Clone Current Document"
         BEGIN
-            MENUITEM "Move to Other View",      IDM_VIEW_GOTO_ANOTHER_VIEW
-            MENUITEM "Clone to Other View",     IDM_VIEW_CLONE_TO_ANOTHER_VIEW
-            MENUITEM "Move to New Instance",    IDM_VIEW_GOTO_NEW_INSTANCE
-            MENUITEM "Open in New Instance",    IDM_VIEW_LOAD_IN_NEW_INSTANCE
+            MENUITEM "&Move to Other View",      IDM_VIEW_GOTO_ANOTHER_VIEW
+            MENUITEM "&Clone to Other View",     IDM_VIEW_CLONE_TO_ANOTHER_VIEW
+            MENUITEM "Mo&ve to New Instance",    IDM_VIEW_GOTO_NEW_INSTANCE
+            MENUITEM "&Open in New Instance",    IDM_VIEW_LOAD_IN_NEW_INSTANCE
         END
-        
-        POPUP "Tab"
+
+        POPUP "Ta&b"
         BEGIN
             MENUITEM "1st Tab",                 IDM_VIEW_TAB1
             MENUITEM "2nd Tab",                 IDM_VIEW_TAB2
@@ -751,9 +815,9 @@ BEGIN
             MENUITEM "Apply Color 5",           IDM_VIEW_TAB_COLOUR_5
             MENUITEM "Remove Color",            IDM_VIEW_TAB_COLOUR_NONE
         END
-        MENUITEM "Word wrap",                   IDM_VIEW_WRAP
-        MENUITEM "Focus on Another View",         IDM_VIEW_SWITCHTO_OTHER_VIEW
-        MENUITEM "Hide Lines",                  IDM_VIEW_HIDELINES
+        MENUITEM "&Word wrap",                  IDM_VIEW_WRAP
+        MENUITEM "Focus on &Another View",      IDM_VIEW_SWITCHTO_OTHER_VIEW
+        MENUITEM "&Hide Lines",                 IDM_VIEW_HIDELINES
         MENUITEM SEPARATOR
         MENUITEM "Fold All",                    IDM_VIEW_FOLDALL
         MENUITEM "Unfold All",                  IDM_VIEW_UNFOLDALL
@@ -783,26 +847,26 @@ BEGIN
         END
 
         MENUITEM SEPARATOR
-            MENUITEM "Summary...",  IDM_VIEW_SUMMARY
+            MENUITEM "&Summary...",  IDM_VIEW_SUMMARY
         MENUITEM SEPARATOR
-            POPUP "Project Panels"
+            POPUP "Pro&ject Panels"
             BEGIN
-                MENUITEM "Project Panel 1",          IDM_VIEW_PROJECT_PANEL_1
-                MENUITEM "Project Panel 2",          IDM_VIEW_PROJECT_PANEL_2
-                MENUITEM "Project Panel 3",          IDM_VIEW_PROJECT_PANEL_3
+                MENUITEM "Project Panel &1",          IDM_VIEW_PROJECT_PANEL_1
+                MENUITEM "Project Panel &2",          IDM_VIEW_PROJECT_PANEL_2
+                MENUITEM "Project Panel &3",          IDM_VIEW_PROJECT_PANEL_3
             END
-        MENUITEM "Folder as Workspace",   IDM_VIEW_FILEBROWSER
-        MENUITEM "Document Map",          IDM_VIEW_DOC_MAP
-        MENUITEM "Document List",         IDM_VIEW_DOCLIST
-        MENUITEM "Function List",         IDM_VIEW_FUNC_LIST
+        MENUITEM "Folder as Wor&kspace",   	IDM_VIEW_FILEBROWSER
+        MENUITEM "&Document Map",          	IDM_VIEW_DOC_MAP
+        MENUITEM "D&ocument List",         	IDM_VIEW_DOCLIST
+        MENUITEM "Function &List",         	IDM_VIEW_FUNC_LIST
         MENUITEM SEPARATOR
-        MENUITEM "Synchronize Vertical Scrolling",      IDM_VIEW_SYNSCROLLV
-        MENUITEM "Synchronize Horizontal Scrolling",    IDM_VIEW_SYNSCROLLH
+        MENUITEM "Sy&nchronize Vertical Scrolling",      IDM_VIEW_SYNSCROLLV
+        MENUITEM "Syn&chronize Horizontal Scrolling",    IDM_VIEW_SYNSCROLLH
         MENUITEM SEPARATOR
-        MENUITEM "Text Direction RTL",                  IDM_EDIT_RTL
-        MENUITEM "Text Direction LTR",                  IDM_EDIT_LTR
+        MENUITEM "T&ext Direction RTL",                  IDM_EDIT_RTL
+        MENUITEM "Te&xt Direction LTR",                  IDM_EDIT_LTR
         MENUITEM SEPARATOR
-        MENUITEM "Monitoring (tail -f)",    IDM_VIEW_MONITORING
+        MENUITEM "Monito&ring (tail -f)",  	IDM_VIEW_MONITORING
     END
 
     POPUP "E&ncoding"
@@ -830,7 +894,7 @@ BEGIN
             END
             POPUP "Celtic"
             BEGIN
-                MENUITEM "ISO 8859-14",               IDM_FORMAT_ISO_8859_14
+                MENUITEM "ISO 8859-14",         IDM_FORMAT_ISO_8859_14
             END
             POPUP "Cyrillic"
             BEGIN
@@ -852,7 +916,7 @@ BEGIN
             POPUP "Chinese"
             BEGIN
                 MENUITEM "Big5 (Traditional)",  IDM_FORMAT_BIG5
-                MENUITEM "GB2312 (Simplified)",     IDM_FORMAT_GB2312
+                MENUITEM "GB2312 (Simplified)", IDM_FORMAT_GB2312
             END
 
             POPUP "Eastern European"
@@ -914,7 +978,7 @@ BEGIN
                 MENUITEM "OEM 858",             IDM_FORMAT_DOS_858
                 MENUITEM "OEM 860 : Portuguese",  IDM_FORMAT_DOS_860
                 MENUITEM "OEM 863 : French",      IDM_FORMAT_DOS_863
-                MENUITEM "OEM-US",              IDM_FORMAT_DOS_437
+                MENUITEM "OEM-US : CP437",      IDM_FORMAT_DOS_437
                 MENUITEM "Windows-1252",        IDM_FORMAT_WIN_1252
             END
 
@@ -957,6 +1021,8 @@ BEGIN
         MENUITEM "D",                       IDM_LANG_D
         MENUITEM "Diff",                    IDM_LANG_DIFF
         MENUITEM "Erlang",                  IDM_LANG_ERLANG
+        MENUITEM "ErrorList",               IDM_LANG_ERRORLIST
+        MENUITEM "Escape Sequence (ANSI)",  IDM_LANG_ESCSEQ
         MENUITEM "ESCRIPT",                 IDM_LANG_ESCRIPT
         MENUITEM "Forth",                   IDM_LANG_FORTH
         MENUITEM "Fortran (free form)",     IDM_LANG_FORTRAN
@@ -1005,16 +1071,19 @@ BEGIN
         MENUITEM "Resource file",           IDM_LANG_RC
         MENUITEM "Ruby",                    IDM_LANG_RUBY
         MENUITEM "Rust",                    IDM_LANG_RUST
+        MENUITEM "SAS",                     IDM_LANG_SAS
         MENUITEM "Shell",                   IDM_LANG_BASH
         MENUITEM "Scheme",                  IDM_LANG_SCHEME
         MENUITEM "Smalltalk",               IDM_LANG_SMALLTALK
         MENUITEM "Spice",                   IDM_LANG_SPICE
         MENUITEM "SQL",                     IDM_LANG_SQL
+        MENUITEM "Structured Text",         IDM_LANG_STTXT
         MENUITEM "Swift",                  IDM_LANG_SWIFT
         MENUITEM "S-Record",                IDM_LANG_SREC
         MENUITEM "TCL",                     IDM_LANG_TCL
         MENUITEM "Tektronix extended HEX",  IDM_LANG_TEHEX
         MENUITEM "TeX",                     IDM_LANG_TEX
+        MENUITEM "TOML",                    IDM_LANG_TOML
         MENUITEM "txt2tags",                IDM_LANG_TXT2TAGS
         MENUITEM "TypeScript",              IDM_LANG_TYPESCRIPT
         MENUITEM "Verilog",                 IDM_LANG_VERILOG
@@ -1069,8 +1138,10 @@ BEGIN
     END
     POPUP "E"
     BEGIN
-        MENUITEM "Erlang",                IDM_LANG_ERLANG
-        MENUITEM "ESCRIPT",               IDM_LANG_ESCRIPT
+        MENUITEM "Erlang",                    IDM_LANG_ERLANG
+        MENUITEM "ErrorList",                 IDM_LANG_ERRORLIST
+        MENUITEM "Escape Sequence (ANSI)",    IDM_LANG_ESCSEQ
+        MENUITEM "ESCRIPT",                   IDM_LANG_ESCRIPT
     END
     POPUP "F"
     BEGIN
@@ -1088,7 +1159,7 @@ BEGIN
     POPUP "H"
     BEGIN
         MENUITEM "Haskell",               IDM_LANG_HASKELL
-        MENUITEM "Hollywood",             IDM_LANG_HOLLYWOOD	
+        MENUITEM "Hollywood",             IDM_LANG_HOLLYWOOD
         MENUITEM "HTML",                  IDM_LANG_HTML
     END
     POPUP "I"
@@ -1154,11 +1225,13 @@ BEGIN
     END
     POPUP "S"
     BEGIN
+        MENUITEM "SAS",                   IDM_LANG_SAS
         MENUITEM "Shell",                 IDM_LANG_BASH
         MENUITEM "Scheme",                IDM_LANG_SCHEME
         MENUITEM "Smalltalk",             IDM_LANG_SMALLTALK
         MENUITEM "Spice",                 IDM_LANG_SPICE
         MENUITEM "SQL",                   IDM_LANG_SQL
+        MENUITEM "Structured Text",       IDM_LANG_STTXT
         MENUITEM "Swift",                IDM_LANG_SWIFT
         MENUITEM "S-Record",              IDM_LANG_SREC
     END
@@ -1167,6 +1240,7 @@ BEGIN
         MENUITEM "TCL",                   IDM_LANG_TCL
         MENUITEM "Tektronix extended HEX",IDM_LANG_TEHEX
         MENUITEM "TeX",                   IDM_LANG_TEX
+        MENUITEM "TOML",                  IDM_LANG_TOML
         MENUITEM "txt2tags",              IDM_LANG_TXT2TAGS
         MENUITEM "TypeScript",            IDM_LANG_TYPESCRIPT
     END
@@ -1231,7 +1305,7 @@ BEGIN
             MENUITEM "Generate from selection into clipboard", IDM_TOOL_SHA512_GENERATEINTOCLIPBOARD
         END
     END
-    
+
     POPUP "&Macro"
     BEGIN
         MENUITEM "Start Re&cording",                   IDM_MACRO_STARTRECORDINGMACRO
@@ -1244,6 +1318,8 @@ BEGIN
     POPUP "&Run"
     BEGIN
         MENUITEM "&Run...",    IDM_EXECUTE
+		MENUITEM SEPARATOR
+		MENUITEM "Validate shortcuts.xml",    IDM_EXECUTE_VALIDATE_SHORTCUTSXML
     END
 
     POPUP "&Plugins"
@@ -1261,8 +1337,10 @@ BEGIN
                 MENUITEM "Path Z to A",                 IDM_WINDOW_SORT_FP_DSC
                 MENUITEM "Type A to Z",                 IDM_WINDOW_SORT_FT_ASC
                 MENUITEM "Type Z to A",                 IDM_WINDOW_SORT_FT_DSC
-                MENUITEM "Size Smaller to Larger",      IDM_WINDOW_SORT_FS_ASC
-                MENUITEM "Size Larger to Smaller",      IDM_WINDOW_SORT_FS_DSC
+                MENUITEM "Content Length Ascending",    IDM_WINDOW_SORT_FS_ASC
+                MENUITEM "Content Length Descending",   IDM_WINDOW_SORT_FS_DSC
+                MENUITEM "Modified Time Ascending",   	IDM_WINDOW_SORT_FD_ASC
+                MENUITEM "Modified Time Descending",  	IDM_WINDOW_SORT_FD_DSC
             END
         MENUITEM "&Windows...",                 IDM_WINDOW_WINDOWS
         MENUITEM SEPARATOR
@@ -1330,25 +1408,39 @@ BEGIN
     //LTEXT           "20th-Year Anniversary",IDC_AUTHOR_NAME,85,38,100,8
     //LTEXT           "The short story",IDC_HOME_ADDR,85,48,126,10
 	//LTEXT           "Support Taiwan's Sovereignty", IDC_AUTHOR_NAME, 85, 38, 120, 10
-	LTEXT           "支持台灣獨立", IDC_AUTHOR_NAME, 85, 38, 120, 10
-    //LTEXT           "Home:",IDC_STATIC,21,58,47,8
-    //LTEXT           "https://notepad-plus-plus.org/",IDC_HOME_ADDR,50,56,126,10
+	//LTEXT           "支持台灣獨立", IDC_AUTHOR_NAME, 85, 38, 120, 10
+	//LTEXT           "Support Taiwan's return to the UN", IDC_AUTHOR_NAME, 85, 38, 130, 10
+	//LTEXT           "We are with Ukraine", IDC_AUTHOR_NAME, 85, 38, 130, 10
+	//LTEXT           "Tiananmen Massacre Commemoration", IDC_AUTHOR_NAME, 85, 38, 150, 10
+    //LTEXT           "Slava Ukraini", IDC_AUTHOR_NAME, 85, 38, 150, 10
+    LTEXT            "Home:",IDC_STATIC,21,58,47,8
+    LTEXT            "https://notepad-plus-plus.org/",IDC_HOME_ADDR,50,57,126,10
     GROUPBOX        "GNU General Public Licence",IDC_STATIC,20,75,230,138,BS_CENTER
     DEFPUSHBUTTON   "OK",IDOK,110,220,50,14
     // IDC_LICENCE_EDIT should be the last line, don't know why
     EDITTEXT        IDC_LICENCE_EDIT,30,93,210,117,ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | NOT WS_BORDER
 END
 
-IDD_DEBUGINFOBOX DIALOGEX 0, 0, 246, 195
+IDD_DEBUGINFOBOX DIALOGEX 0, 0, 300, 195
 STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE
 CAPTION "Debug Info"
 FONT 8, L"MS Shell Dlg", 0, 0, 0x1
 BEGIN
-    GROUPBOX        "",IDC_STATIC,8,3,230,151,BS_CENTER
-    EDITTEXT        IDC_DEBUGINFO_EDIT,18,16,210,128,ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | NOT WS_BORDER | WS_VSCROLL
+    GROUPBOX        "",IDC_STATIC,8,3,284,151,BS_CENTER
+    EDITTEXT        IDC_DEBUGINFO_EDIT,18,16,264,128,ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | NOT WS_BORDER | WS_VSCROLL
     PUSHBUTTON      "&Copy debug info to clipboard",IDC_DEBUGINFO_COPYLINK,8,157,126,14
-    DEFPUSHBUTTON   "OK",IDOK,98,175,50,14
+    DEFPUSHBUTTON   "OK",IDOK,125,175,50,14
+END
+
+IDD_COMMANDLINEARGSBOX DIALOGEX 0, 0, 520, 398
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE
+CAPTION "Command Line Arguments"
+FONT 8, L"MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    EDITTEXT        IDC_COMMANDLINEARGS_EDIT,10,10,505,350,ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | NOT WS_BORDER | WS_VSCROLL
+    DEFPUSHBUTTON   "OK",IDOK,238,373,45,14
 END
 
 IDD_DOSAVEORNOTBOX DIALOGEX 0, 0, 312, 80
@@ -1386,7 +1478,10 @@ BEGIN
     CONTROL         "&Line",IDC_RADIO_GOTOLINE,"Button",BS_AUTORADIOBUTTON | WS_TABSTOP,8,5,80,10
     CONTROL         "&Offset",IDC_RADIO_GOTOOFFSET,"Button",BS_AUTORADIOBUTTON,98,5,80,10
     LTEXT           "You are here:",ID_URHERE_STATIC,8,25,95,8
-    LTEXT           "0123456789",ID_CURRLINE,106,25,45,8
+
+    //LTEXT           "0123456789",ID_CURRLINE,106,25,45,8
+    EDITTEXT        ID_CURRLINE_EDIT,104,24,71,12,ES_NUMBER | ES_READONLY
+
     LTEXT           "You want to &go to:",ID_UGO_STATIC,8,40,95,8
     EDITTEXT        ID_GOLINE_EDIT,104,38,71,12,ES_NUMBER
     LTEXT           "You can't go further than:",ID_NOMORETHAN_STATIC,8,55,95,8
@@ -1401,3 +1496,18 @@ FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     PUSHBUTTON      "+",IDC_RESTORE_BUTTON,0,0,12,10
 END
+
+IDD_NETWORKPATHWARNINGBOX DIALOGEX 0, 0, 390, 150
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE
+CAPTION "Notepad++ session loading"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT           "",IDC_NETWORKPATHWARNINGTEXT,9,8,372,95,SS_EDITCONTROL
+    DEFPUSHBUTTON   "&Skip",IDCANCEL,9,112,170,14
+    PUSHBUTTON      "Always &load from this server",IDYES,9,130,170,14
+    PUSHBUTTON      "?",IDC_BUTTON_SERVERWHITELIST_NOTE,181,130,16,14,NOT WS_TABSTOP
+    PUSHBUTTON      "&Always skip network paths",IDNO,213,112,170,14
+    PUSHBUTTON      "Always load &network paths",IDRETRY,213,130,170,14
+END
+

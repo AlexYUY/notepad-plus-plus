@@ -15,13 +15,51 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
-#include <shlwapi.h>
 #include "FindReplaceDlg.h"
-#include "ScintillaEditView.h"
-#include "Notepad_plus_msgs.h"
-#include "localization.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <BoostRegexSearch.h>
+#include <SciLexer.h>
+#include <Sci_Position.h>
+#include <Scintilla.h>
+
+#include "Buffer.h"
 #include "Common.h"
+#include "ContextMenu.h"
+#include "Docking.h"
+#include "DockingCont.h"
+#include "DockingDlgInterface.h"
+#include "FindReplaceDlg_rc.h"
+#include "Notepad_plus_msgs.h"
+#include "NppConstants.h"
+#include "NppDarkMode.h"
+#include "Parameters.h"
+#include "ScintillaEditView.h"
+#include "StaticDialog.h"
+#include "ToolBar.h"
 #include "Utf8.h"
+#include "Window.h"
+#include "colors.h"
+#include "dpiManagerV2.h"
+#include "localization.h"
+#include "menuCmdID.h"
+#include "resource.h"
 
 using namespace std;
 
@@ -31,8 +69,9 @@ FindOption FindReplaceDlg::_options;
 #define SHIFTED 0x8000
 
 const wstring noFoundPotentialReason = L"The given occurrence cannot be found. You may have forgotten to check \"Wrap around\" (to ON), \"Match case\" (to OFF), or \"Match whole word only\" (to OFF).";
+const wstring regexEmptyFoundReason = L"The given regular expression matches empty strings.";
 
-void addText2Combo(const wchar_t * txt2add, HWND hCombo)
+static void addText2Combo(const wchar_t* txt2add, HWND hCombo)
 {
 	if (!hCombo) return;
 	if (!lstrcmp(txt2add, L"")) return;
@@ -47,62 +86,57 @@ void addText2Combo(const wchar_t * txt2add, HWND hCombo)
 	::SendMessage(hCombo, CB_SETCURSEL, i, 0);
 }
 
-wstring getTextFromCombo(HWND hCombo)
+static std::wstring getTextFromCombo(HWND hCombo)
 {
-	wchar_t str[FINDREPLACE_MAXLENGTH] = { '\0' };
-	::SendMessage(hCombo, WM_GETTEXT, FINDREPLACE_MAXLENGTH - 1, reinterpret_cast<LPARAM>(str));
-	return wstring(str);
+	const int strSize = FINDREPLACE_MAXLENGTH;
+	auto str = std::make_unique<wchar_t[]>(strSize);
+	std::fill_n(str.get(), strSize, L'\0');
+
+	::SendMessage(hCombo, WM_GETTEXT, FINDREPLACE_MAXLENGTH, reinterpret_cast<LPARAM>(str.get()));
+	return wstring(str.get());
 }
 
-void delLeftWordInEdit(HWND hEdit)
+static void delLeftWordInEdit(HWND hEdit)
 {
-	wchar_t str[FINDREPLACE_MAXLENGTH] = { '\0' };
-	::SendMessage(hEdit, WM_GETTEXT, FINDREPLACE_MAXLENGTH - 1, reinterpret_cast<LPARAM>(str));
+	const int strSize = FINDREPLACE_MAXLENGTH;
+	auto str = std::make_unique<wchar_t[]>(strSize);
+	std::fill_n(str.get(), strSize, L'\0');
+
+	::SendMessage(hEdit, WM_GETTEXT, FINDREPLACE_MAXLENGTH, reinterpret_cast<LPARAM>(str.get()));
 	WORD cursor = 0;
-	::SendMessage(hEdit, EM_GETSEL, (WPARAM)&cursor, 0);
+	::SendMessage(hEdit, EM_GETSEL, reinterpret_cast<WPARAM>(&cursor), 0);
 	WORD wordstart = cursor;
-	while (wordstart > 0) {
+	while (wordstart > 0)
+	{
 		wchar_t c = str[wordstart - 1];
 		if (c != ' ' && c != '\t')
 			break;
 		--wordstart;
 	}
-	while (wordstart > 0) {
+
+	while (wordstart > 0)
+	{
 		wchar_t c = str[wordstart - 1];
 		if (c == ' ' || c == '\t')
 			break;
 		--wordstart;
 	}
-	if (wordstart < cursor) {
-		::SendMessage(hEdit, EM_SETSEL, (WPARAM)wordstart, (LPARAM)cursor);
-		::SendMessage(hEdit, EM_REPLACESEL, (WPARAM)TRUE, reinterpret_cast<LPARAM>(L""));
-	}
-}
 
-LRESULT run_swapButtonProc(WNDPROC oldEditProc, HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-	switch (message)
+	if (wordstart < cursor)
 	{
-		case WM_RBUTTONUP:
-		{
-			::SendMessage(GetParent(hwnd), message, wParam, lParam);
-			break;
-		}
-
-		default:
-			break;
+		::SendMessage(hEdit, EM_SETSEL, static_cast<WPARAM>(wordstart), static_cast<LPARAM>(cursor));
+		::SendMessage(hEdit, EM_REPLACESEL, static_cast<WPARAM>(TRUE), reinterpret_cast<LPARAM>(L""));
 	}
-	return ::CallWindowProc(oldEditProc, hwnd, message, wParam, lParam);
 }
 
 int Searching::convertExtendedToString(const wchar_t * query, wchar_t * result, int length)
 {	//query may equal to result, since it always gets smaller
 	int i = 0, j = 0;
 	int charLeft = length;
-	wchar_t current;
+
 	while (i < length)
 	{	//because the backslash escape quences always reduce the size of the wstring, no overflow checks have to be made for target, assuming parameters are correct
-		current = query[i];
+		wchar_t current = query[i];
 		--charLeft;
 		if (current == '\\' && charLeft)
 		{	//possible escape sequence
@@ -193,10 +227,10 @@ bool Searching::readBase(const wchar_t * str, int * value, int base, int size)
 	int i = 0, temp = 0;
 	*value = 0;
 	wchar_t max = '0' + static_cast<wchar_t>(base) - 1;
-	wchar_t current;
+
 	while (i < size)
 	{
-		current = str[i];
+		wchar_t current = str[i];
 		if (current >= 'A')
 		{
 			current &= 0xdf;
@@ -237,6 +271,20 @@ void Searching::displaySectionCentered(size_t posStart, size_t posEnd, Scintilla
 	// Adjust so that we see the entire match; primarily horizontally
 	pEditView->execute(SCI_SCROLLRANGE, posStart, posEnd);
 
+	// make sure won't start/end the selection in the middle of a multibyte character,
+	// or in between a CR/LF pair for Windows files
+	// (needed for stale search-results where user has made doc edits after the search)
+	if (posStart > 0)
+	{
+		posStart = pEditView->execute(SCI_POSITIONBEFORE, posStart);
+		posStart = pEditView->execute(SCI_POSITIONAFTER, posStart);
+	}
+	if (posEnd > 0)
+	{
+		posEnd = pEditView->execute(SCI_POSITIONBEFORE, posEnd);
+		posEnd = pEditView->execute(SCI_POSITIONAFTER, posEnd);
+	}
+
 	// Move cursor to end of result and select result
 	pEditView->execute(SCI_GOTOPOS, posEnd);
 	pEditView->execute(SCI_SETANCHOR, posStart);
@@ -246,9 +294,6 @@ void Searching::displaySectionCentered(size_t posStart, size_t posEnd, Scintilla
 	// the caret doesn't jump to an unexpected column
 	pEditView->execute(SCI_CHOOSECARETX);
 }
-
-WNDPROC FindReplaceDlg::originalFinderProc = nullptr;
-WNDPROC FindReplaceDlg::originalComboEditProc = nullptr;
 
 FindReplaceDlg::~FindReplaceDlg()
 {
@@ -265,6 +310,18 @@ FindReplaceDlg::~FindReplaceDlg()
 
 	if (_2ButtonsTip)
 		::DestroyWindow(_2ButtonsTip);
+
+	if (_confirmDlgTip)
+		::DestroyWindow(_confirmDlgTip);
+
+	if (_replaceAndStopTip)
+		::DestroyWindow(_replaceAndStopTip);
+
+	if (_dirFromActiveDocTip)
+		::DestroyWindow(_dirFromActiveDocTip);
+
+	if (_hiliteModeTip)
+		::DestroyWindow(_hiliteModeTip);
 
 	if (_filterTip)
 		::DestroyWindow(_filterTip);
@@ -296,33 +353,11 @@ void FindReplaceDlg::create(int dialogID, bool isRTL, bool msgDestParent, bool t
 	RECT rcClient{};
 	getClientRect(rcClient);
 
-	RECT rcCount{};
-	getMappedChildRect(IDCCOUNTALL, rcCount);
-
-	RECT rcOk{};
-	getMappedChildRect(IDOK, rcOk);
-
-	RECT rcTransGrpb{};
-	getMappedChildRect(IDC_TRANSPARENT_GRPBOX, rcTransGrpb);
-
-	RECT rcStatusBar{};
-	::GetWindowRect(_statusBar.getHSelf(), &rcStatusBar);
-
-	const LONG gap = (rcCount.top - rcOk.bottom);
-	_lesssModeHeight = (rcCount.bottom + gap);
-
-	const LONG padding = _dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER);
-	_szBorder.cx = (_dpiManager.getSystemMetricsForDpi(SM_CXFRAME) + padding) * 2;
-	_szBorder.cy = (_dpiManager.getSystemMetricsForDpi(SM_CYFRAME) + padding) * 2
-		+ _dpiManager.getSystemMetricsForDpi(SM_CYCAPTION)
-		+ (rcStatusBar.bottom - rcStatusBar.top);
-
 	//fill min dialog size info
 	_szMinDialog.cx = rcClient.right - rcClient.left;
-	_szMinDialog.cy = rcTransGrpb.bottom + gap;
+	setMinHeightAndBordersMetrics();
 
-	_tab.init(_hInst, _hSelf, false, true);
-	NppDarkMode::subclassTabControl(_tab.getHSelf());
+	_tab.init(_hInst, _hSelf, false, false);
 
 	const wchar_t *find = L"Find";
 	const wchar_t *replace = L"Replace";
@@ -336,6 +371,7 @@ void FindReplaceDlg::create(int dialogID, bool isRTL, bool msgDestParent, bool t
 	_tab.insertAtEnd(findInProjects);
 	_tab.insertAtEnd(mark);
 
+	rcClient.bottom -= _statusBar.getHeight();
 	_tab.reSizeTo(rcClient);
 	_tab.display();
 
@@ -382,8 +418,7 @@ void FindReplaceDlg::fillFindHistory()
 	::SendDlgItemMessage(_hSelf, IDC_BACKWARDDIRECTION, BM_SETCHECK, !findHistory._isDirectionDown, 0);
 
 	::SendDlgItemMessage(_hSelf, IDD_FINDINFILES_INHIDDENDIR_CHECK, BM_SETCHECK, findHistory._isFifInHiddenFolder, 0);
-	::SendDlgItemMessage(_hSelf, IDD_FINDINFILES_RECURSIVE_CHECK, BM_SETCHECK, findHistory._isFifRecuisive, 0);
-	::SendDlgItemMessage(_hSelf, IDD_FINDINFILES_FOLDERFOLLOWSDOC_CHECK, BM_SETCHECK, findHistory._isFolderFollowDoc, 0);
+	::SendDlgItemMessage(_hSelf, IDD_FINDINFILES_RECURSIVE_CHECK, BM_SETCHECK, findHistory._isFifRecursive, 0);
 
 	::SendDlgItemMessage(_hSelf, IDD_FINDINFILES_PROJECT1_CHECK, BM_SETCHECK, findHistory._isFifProjectPanel_1, 0);
 	::SendDlgItemMessage(_hSelf, IDD_FINDINFILES_PROJECT2_CHECK, BM_SETCHECK, findHistory._isFifProjectPanel_2, 0);
@@ -398,6 +433,13 @@ void FindReplaceDlg::fillFindHistory()
 	::SendDlgItemMessage(_hSelf, IDC_PURGE_CHECK, BM_SETCHECK, findHistory._isPurge, 0);
 
 	::SendDlgItemMessage(_hSelf, IDC_2_BUTTONS_MODE, BM_SETCHECK, findHistory._isSearch2ButtonsMode, 0);
+
+
+	const NppGUI&	nppGUI = nppParams.getNppGUI();
+	::SendDlgItemMessage(_hSelf, IDC_CONFIRMREPLACEOPENDOCS, BM_SETCHECK, nppGUI._confirmReplaceInAllOpenDocs, 0);
+	::SendDlgItemMessage(_hSelf, IDC_REPLACEANDSTOP, BM_SETCHECK, nppGUI._replaceStopsWithoutFindingNext, 0);
+
+	::SendDlgItemMessage(_hSelf, IDC_HIGHLIGHT_MODE, BM_SETCHECK, findHistory._findDlgHighlightMatches, 0);
 
 	if (findHistory._searchMode == FindHistory::regExpr)
 	{
@@ -436,14 +478,14 @@ void FindReplaceDlg::fillFindHistory()
 			::SendDlgItemMessage(_hSelf, IDC_TRANSPARENT_CHECK, BM_SETCHECK, TRUE, 0);
 
 			int id;
-			if (findHistory._transparencyMode == FindHistory::onLossingFocus)
+			if (findHistory._transparencyMode == FindHistory::onLosingFocus)
 			{
 				id = IDC_TRANSPARENT_LOSSFOCUS_RADIO;
 			}
 			else
 			{
 				id = IDC_TRANSPARENT_ALWAYS_RADIO;
-				(NppParameters::getInstance()).SetTransparent(_hSelf, findHistory._transparency);
+				NppParameters::setTransparent(_hSelf, findHistory._transparency);
 
 			}
 			::SendDlgItemMessage(_hSelf, id, BM_SETCHECK, TRUE, 0);
@@ -484,7 +526,10 @@ void FindReplaceDlg::saveFindHistory()
 
 int FindReplaceDlg::saveComboHistory(int id, int maxcount, vector<wstring> & strings, bool saveEmpty)
 {
-	wchar_t text[FINDREPLACE_MAXLENGTH] = { '\0' };
+	const int strSize = FINDREPLACE_MAXLENGTH;
+	auto text = std::make_unique<wchar_t[]>(strSize);
+	std::fill_n(text.get(), strSize, L'\0');
+
 	HWND hCombo = ::GetDlgItem(_hSelf, id);
 	int count = static_cast<int32_t>(::SendMessage(hCombo, CB_GETCOUNT, 0, 0));
 	count = std::min<int>(count, maxcount);
@@ -504,10 +549,10 @@ int FindReplaceDlg::saveComboHistory(int id, int maxcount, vector<wstring> & str
 	for (int i = 0 ; i < count ; ++i)
 	{
 		auto cbTextLen = ::SendMessage(hCombo, CB_GETLBTEXTLEN, i, 0);
-		if (cbTextLen <= FINDREPLACE_MAXLENGTH - 1)
+		if (cbTextLen <= FINDREPLACE_MAXLENGTH2SAVE - 1)
 		{
-			::SendMessage(hCombo, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(text));
-			strings.push_back(wstring(text));
+			::SendMessage(hCombo, CB_GETLBTEXT, i, reinterpret_cast<LPARAM>(text.get()));
+			strings.push_back(wstring(text.get()));
 		}
 	}
 	return count;
@@ -577,10 +622,15 @@ bool Finder::notify(SCNotification *notification)
 		case SCN_PAINTED :
 			if (isDoubleClicked)
 			{
-				(*_ppEditView)->getFocus();
+				(*_ppEditView)->grabFocus();
 				isDoubleClicked = false;
 			}
 			break;
+
+		case SCN_UPDATEUI:
+			::SendMessage(_hParent, NPPM_INTERNAL_CHECKUNDOREDOSTATE, 0, 0);
+			break;
+
 	}
 	return false;
 }
@@ -601,6 +651,9 @@ std::pair<intptr_t, intptr_t> Finder::gotoFoundLine(size_t nOccurrence)
 		_scintView.execute(SCI_TOGGLEFOLD, lno);
 		return  emptyResult;
 	}
+
+	if (static_cast<size_t>(lno) >= _pMainFoundInfos->size())
+		return std::pair<intptr_t, intptr_t>(0, 0);
 
 	const FoundInfo& fInfo = *(_pMainFoundInfos->begin() + lno);
 	const SearchResultMarkingLine& markingLine = *(_pMainMarkings->begin() + lno);
@@ -682,26 +735,54 @@ void Finder::deleteResult()
 	assert(size_t(_scintView.execute(SCI_GETLINECOUNT)) == _pMainFoundInfos->size() + 1);
 }
 
-vector<wstring> Finder::getResultFilePaths() const
+vector<wstring> Finder::getResultFilePaths(bool onlyInSelectedText) const
 {
-	vector<wstring> paths;
-	size_t len = _pMainFoundInfos->size();
-	for (size_t i = 0; i < len; ++i)
-	{
-		// make sure that path is not already in
-		wstring & path2add = (*_pMainFoundInfos)[i]._fullPath;
-		bool found = path2add.empty();
-		for (size_t j = 0; j < paths.size() && !found; ++j)
-		{
-			if (paths[j] == path2add)
-				found = true;
+	size_t fromLine = 0, toLine = 0;
 
-		}
-		if (!found)
-			paths.push_back(path2add);
+	if (onlyInSelectedText)
+	{
+		const pair<size_t, size_t> lineRange = _scintView.getSelectionLinesRange();
+		fromLine = lineRange.first;
+		toLine = lineRange.second;
 	}
+	else
+	{
+		toLine = _scintView.execute(SCI_GETLINECOUNT) - 1;
+	}
+
+	size_t len = _pMainFoundInfos->size();
+	vector<wstring> paths;
+
+	for (size_t line = fromLine; line <= toLine; ++line)
+	{
+		const int lineFoldLevel = _scintView.execute(SCI_GETFOLDLEVEL, line) & SC_FOLDLEVELNUMBERMASK;
+		if (lineFoldLevel == fileHeaderLevel)
+		{
+			// fileHeaderLevel lines don't have path info; have to look into the NEXT line for it,
+			// but only need to do something special here if we are on the LAST line of the selection
+			if (line == toLine)
+			{
+				++line;
+			}
+		}
+
+		if (line < len)
+		{
+			wstring& path2add = (*_pMainFoundInfos)[line]._fullPath;
+			if (!path2add.empty())
+			{
+				// make sure that path is not already in
+				if (std::find(paths.begin(), paths.end(), path2add) == paths.end())
+				{
+					paths.push_back(path2add);
+				}
+			}
+		}
+	}
+
 	return paths;
 }
+
 
 bool Finder::canFind(const wchar_t *fileName, size_t lineNumber, size_t* indexToStartFrom) const
 {
@@ -767,7 +848,11 @@ Finder::CurrentPosInLineInfo Finder::getCurrentPosInLineInfo(intptr_t currentPos
 		
 		if (range.first <= currentPosInLine && currentPosInLine <= range.second)
 		{
-			if (currentPosInLine == range.first && !hasSel)
+			if (currentPosInLine == range.first && !hasSel && count == 1)
+			{
+				cpili._status = pos_infront;     // I[   ]  : there is no occurrence before c1
+			}
+			else if (currentPosInLine == range.first && !hasSel)
 			{
 				cpili._status = pos_between;
 				cpili.auxiliaryInfo = count - 1; //  c1      c2
@@ -892,7 +977,7 @@ void Finder::gotoNextFoundResult(int direction)
 	const SearchResultMarkingLine& markingLine = *(_pMainMarkings->begin() + lno);
 
 	//
-	// Determinate currentPosInLine status among pos_infront, pose_between, pos_inside and pos_behind
+	// Determine currentPosInLine status among pos_infront, pose_between, pos_inside and pos_behind
 	//
 	CurrentPosInLineInfo cpili  = getCurrentPosInLineInfo(currentPosInLine, markingLine);
 
@@ -1059,7 +1144,7 @@ intptr_t CALLBACK FindInFinderDlg::run_dlgProc(UINT message, WPARAM wParam, LPAR
 
 		case WM_CTLCOLOREDIT:
 		{
-			return NppDarkMode::onCtlColorSofter(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorCtrl(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_CTLCOLORLISTBOX:
@@ -1070,7 +1155,7 @@ intptr_t CALLBACK FindInFinderDlg::run_dlgProc(UINT message, WPARAM wParam, LPAR
 		case WM_CTLCOLORDLG:
 		case WM_CTLCOLORSTATIC:
 		{
-			return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_PRINTCLIENT:
@@ -1088,7 +1173,7 @@ intptr_t CALLBACK FindInFinderDlg::run_dlgProc(UINT message, WPARAM wParam, LPAR
 			{
 				RECT rc{};
 				getClientRect(rc);
-				::FillRect(reinterpret_cast<HDC>(wParam), &rc, NppDarkMode::getDarkerBackgroundBrush());
+				::FillRect(reinterpret_cast<HDC>(wParam), &rc, NppDarkMode::getDlgBackgroundBrush());
 				return TRUE;
 			}
 			break;
@@ -1167,7 +1252,7 @@ void FindReplaceDlg::resizeDialogElements()
 {
 	auto getRcWidth = [](const RECT& rc) -> int {
 		return rc.right - rc.left;
-		};
+	};
 
 	auto setOrDeferWindowPos = [](HDWP hWinPosInfo, HWND hWnd, HWND hWndInsertAfter, int x, int y, int cx, int cy, UINT uFlags) -> HDWP {
 		if (hWinPosInfo != nullptr)
@@ -1176,38 +1261,43 @@ void FindReplaceDlg::resizeDialogElements()
 		}
 		::SetWindowPos(hWnd, hWndInsertAfter, x, y, cx, cy, uFlags);
 		return nullptr;
-		};
+	};
 
 	const bool isLessModeOn = NppParameters::getInstance().getNppGUI()._findWindowLessMode;
 
 	//elements that need to be resized horizontally (all edit/combo boxes etc.)
-	const auto resizeWindowIDs = { IDFINDWHAT, IDREPLACEWITH, IDD_FINDINFILES_FILTERS_COMBO, IDD_FINDINFILES_DIR_COMBO };
+	static constexpr std::array resizeWindowIDs{ IDFINDWHAT, IDREPLACEWITH, IDD_FINDINFILES_FILTERS_COMBO, IDD_FINDINFILES_DIR_COMBO };
+	static constexpr size_t nComboboxes = resizeWindowIDs.size();
 
 	//elements that need to be moved
-	const auto moveCheckIds = {
-		IDD_FINDINFILES_FOLDERFOLLOWSDOC_CHECK,IDD_FINDINFILES_RECURSIVE_CHECK, IDD_FINDINFILES_INHIDDENDIR_CHECK,
+	static constexpr std::array moveCheckIds{
+		IDD_FINDINFILES_RECURSIVE_CHECK, IDD_FINDINFILES_INHIDDENDIR_CHECK,
 		IDD_FINDINFILES_PROJECT1_CHECK, IDD_FINDINFILES_PROJECT2_CHECK, IDD_FINDINFILES_PROJECT3_CHECK,
 	};
 
-	const auto moveBtnIDs = {
+	static constexpr std::array moveBtnIDs{
 		IDCMARKALL, IDC_CLEAR_ALL, IDCCOUNTALL, IDC_FINDALL_OPENEDFILES, IDC_FINDALL_CURRENTFILE,
 		IDREPLACE, IDREPLACEALL, IDC_REPLACE_OPENEDFILES, IDD_FINDINFILES_FIND_BUTTON, IDD_FINDINFILES_REPLACEINFILES, IDCANCEL,
 		IDC_FINDPREV, IDC_COPY_MARKED_TEXT, IDD_FINDINFILES_REPLACEINPROJECTS
 	};
 
-	const auto moveOtherCtrlsIDs = {
+	static constexpr std::array moveOtherCtrlsIDs{
 		IDC_REPLACEINSELECTION, IDD_RESIZE_TOGGLE_BUTTON, IDD_FINDREPLACE_SWAP_BUTTON
 	};
 
-	const auto moveLaterIDs = {
-		IDC_FINDPREV, IDD_FINDINFILES_BROWSE_BUTTON
+	static constexpr std::array moveLaterIDs{
+		IDC_FINDPREV, IDD_FINDINFILES_BROWSE_BUTTON, IDD_FINDINFILES_SETDIRFROMDOC_BUTTON, IDC_FIF_FILTER_TIP_STATIC
 	};
 
-	const auto moveTransIDs = {
+	static constexpr std::array moveTransIDs{
 		IDC_TRANSPARENT_CHECK, IDC_TRANSPARENT_LOSSFOCUS_RADIO, IDC_TRANSPARENT_ALWAYS_RADIO, IDC_PERCENTAGE_SLIDER
 	};
 
-	constexpr UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
+	static constexpr std::array moveReplaceBoxesIDs{
+		IDC_REPLACEANDSTOP, IDC_CONFIRMREPLACEOPENDOCS
+	};
+
+	static constexpr UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
 
 	RECT rcClient{};
 	getClientRect(rcClient);
@@ -1238,7 +1328,7 @@ void FindReplaceDlg::resizeDialogElements()
 	::SetWindowPos(hSelCheck, nullptr, rcOkBtn.left - posSelCheck, rcSelCheck.top, 0, 0, SWP_NOSIZE | flags);
 	getMappedChildRect(hSelCheck, rcSelCheck);
 
-	size_t nCtrls = moveCheckIds.size() + moveBtnIDs.size() + moveOtherCtrlsIDs.size();
+	static constexpr size_t nCtrls = moveCheckIds.size() + moveBtnIDs.size() + moveOtherCtrlsIDs.size() + moveReplaceBoxesIDs.size();
 	auto hdwp = ::BeginDeferWindowPos(static_cast<int>(nCtrls));
 
 	RECT rcSelGrpb{};
@@ -1260,6 +1350,13 @@ void FindReplaceDlg::resizeDialogElements()
 		hdwp = setOrDeferWindowPos(hdwp, moveHwnd, nullptr, rcOkBtn.left, rcTmp.top, 0, 0, SWP_NOSIZE | flags);
 	}
 
+	for (int moveWndID : moveReplaceBoxesIDs)
+	{
+		HWND moveHwnd = ::GetDlgItem(_hSelf, moveWndID);
+		getMappedChildRect(moveHwnd, rcTmp);
+		hdwp = setOrDeferWindowPos(hdwp, moveHwnd, nullptr, rc2ModeCheck.left, rcTmp.top, 0, 0, SWP_NOSIZE | flags);
+	}
+
 	RECT rcRszBtn{};
 	HWND hRszBtn = ::GetDlgItem(_hSelf, IDD_RESIZE_TOGGLE_BUTTON);
 	getMappedChildRect(hRszBtn, rcRszBtn);
@@ -1268,31 +1365,27 @@ void FindReplaceDlg::resizeDialogElements()
 	RECT rcSwapBtn{};
 	HWND hSwapBtn = ::GetDlgItem(_hSelf, IDD_FINDREPLACE_SWAP_BUTTON);
 	getMappedChildRect(hSwapBtn, rcSwapBtn);
-	hdwp = setOrDeferWindowPos(hdwp, hSwapBtn, nullptr, rcOkBtn.left - getRcWidth(rcSwapBtn) - gap, rcSwapBtn.top, 0, 0, SWP_NOSIZE | flags);
+	hdwp = setOrDeferWindowPos(hdwp, hSwapBtn, nullptr, rcOkBtn.left - getRcWidth(rcSwapBtn) - gap * 6, rcSwapBtn.top, 0, 0, SWP_NOSIZE | flags);
 
 	if (hdwp)
 		::EndDeferWindowPos(hdwp);
 
 	getMappedChildRect(hSwapBtn, rcSwapBtn);
 
-	nCtrls = resizeWindowIDs.size() + moveLaterIDs.size() + (isLessModeOn ? 0 : moveTransIDs.size()) + 1; // 1 is for tab control
-	hdwp = ::BeginDeferWindowPos(static_cast<int>(nCtrls));
+	const size_t nLaterCtrls = nComboboxes + moveLaterIDs.size() + (isLessModeOn ? 0 : moveTransIDs.size()) + 1; // 1 is for tab control
+	hdwp = ::BeginDeferWindowPos(static_cast<int>(nLaterCtrls));
 
-	for (int id : resizeWindowIDs)
+	std::array<DWORD, nComboboxes> endSelections{};
+
+	for (size_t i = 0; i < nComboboxes; ++i)
 	{
-		HWND resizeHwnd = ::GetDlgItem(_hSelf, id);
+		HWND resizeHwnd = ::GetDlgItem(_hSelf, resizeWindowIDs[i]);
 		getMappedChildRect(resizeHwnd, rcTmp);
 
 		// Combo box for some reasons selects text on resize. So let's check before resize if selection is present and clear it manually after resize.
-		DWORD endSelection = 0;
-		::SendMessage(resizeHwnd, CB_GETEDITSEL, 0, reinterpret_cast<LPARAM>(&endSelection));
+		::SendMessage(resizeHwnd, CB_GETEDITSEL, 0, reinterpret_cast<LPARAM>(&endSelections[i]));
 
 		hdwp = setOrDeferWindowPos(hdwp, resizeHwnd, nullptr, 0, 0, rcSwapBtn.left - rcTmp.left - gap, rcTmp.bottom - rcTmp.top, SWP_NOMOVE | flags);
-
-		if (endSelection == 0)
-		{
-			::SendMessage(resizeHwnd, CB_SETEDITSEL, 0, 0);
-		}
 	}
 
 	RECT rcFPrevBtn{};
@@ -1300,10 +1393,18 @@ void FindReplaceDlg::resizeDialogElements()
 	getMappedChildRect(hFPrevBtn, rcFPrevBtn);
 	hdwp = setOrDeferWindowPos(hdwp, ::GetDlgItem(_hSelf, IDC_FINDNEXT), nullptr, rcFPrevBtn.right + gap, rcOkBtn.top, 0, 0, SWP_NOSIZE | flags);
 
+	RECT rcFilterTipStatic{};
+	HWND FilterTipStatic = ::GetDlgItem(_hSelf, IDC_FIF_FILTER_TIP_STATIC);
+	getMappedChildRect(FilterTipStatic, rcFilterTipStatic);
+	hdwp = setOrDeferWindowPos(hdwp, FilterTipStatic, nullptr, rcSwapBtn.left + (gap / 2), rcFilterTipStatic.top, 0, 0, SWP_NOSIZE | flags);
+
 	RECT rcBrowseBtn{};
 	HWND hBrowseBtn = ::GetDlgItem(_hSelf, IDD_FINDINFILES_BROWSE_BUTTON);
 	getMappedChildRect(hBrowseBtn, rcBrowseBtn);
 	hdwp = setOrDeferWindowPos(hdwp, hBrowseBtn, nullptr, rcSwapBtn.left, rcBrowseBtn.top, 0, 0, SWP_NOSIZE | flags);
+
+	HWND hSetDirBtn = ::GetDlgItem(_hSelf, IDD_FINDINFILES_SETDIRFROMDOC_BUTTON);
+	hdwp = setOrDeferWindowPos(hdwp, hSetDirBtn, nullptr, rcSwapBtn.left + getRcWidth(rcBrowseBtn) + gap, rcBrowseBtn.top, 0, 0, SWP_NOSIZE | flags);
 
 	if (!isLessModeOn)
 	{
@@ -1340,14 +1441,109 @@ void FindReplaceDlg::resizeDialogElements()
 		hdwp = setOrDeferWindowPos(hdwp, hTransSlider, nullptr, rcTransGrpb.left + gapTransS, rcTransSlider.top, 0, 0, SWP_NOSIZE | flags);
 	}
 
-	auto hTab = _tab.getHSelf();
-	::GetClientRect(hTab, &rcTmp);
-	hdwp = setOrDeferWindowPos(hdwp, hTab, nullptr, 0, 0, rcClient.right, rcTmp.bottom, SWP_NOMOVE | flags);
+	hdwp = setOrDeferWindowPos(hdwp, _tab.getHSelf(), nullptr, 0, 0, rcClient.right, rcClient.bottom - _statusBar.getHeight(), SWP_NOMOVE | flags);
 
 	if (hdwp)
 		::EndDeferWindowPos(hdwp);
 
+	for (size_t i = 0; i < nComboboxes ; ++i)
+	{
+		if (endSelections[i] == 0)
+		{
+			HWND resizeHwnd = ::GetDlgItem(_hSelf, resizeWindowIDs[i]);
+			::SendMessage(resizeHwnd, CB_SETEDITSEL, 0, 0);
+		}
+	}
+
+	layoutFindWhatAndHighlight();
+
 	::SetWindowPos(::GetDlgItem(_hSelf, IDFINDWHAT), nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED | flags);
+}
+
+void FindReplaceDlg::setMinHeightAndBordersMetrics() noexcept
+{
+	RECT rcCount{};
+	getMappedChildRect(IDCCOUNTALL, rcCount);
+
+	RECT rcOk{};
+	getMappedChildRect(IDOK, rcOk);
+
+	RECT rcTransGrpb{};
+	getMappedChildRect(IDC_TRANSPARENT_GRPBOX, rcTransGrpb);
+
+	const LONG gap = (rcCount.top - rcOk.bottom);
+
+	_szMinDialog.cy = rcTransGrpb.bottom + gap;
+	_lesssModeHeight = (rcCount.bottom + gap);
+
+	const LONG padding = _dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER);
+	_szBorder.cx = ((_dpiManager.getSystemMetricsForDpi(SM_CXFRAME) + padding) * 2);
+	_szBorder.cy = ((_dpiManager.getSystemMetricsForDpi(SM_CYFRAME) + padding) * 2
+		+ _dpiManager.getSystemMetricsForDpi(SM_CYCAPTION)
+		+ _statusBar.getHeight());
+}
+
+void FindReplaceDlg::setMonospaceFont()
+{
+	if (_hComboBoxFont != nullptr)
+	{
+		::DeleteObject(_hComboBoxFont);
+		_hComboBoxFont = nullptr;
+	}
+
+	_hComboBoxFont = createFont(L"Courier New", 0, false, _hSelf);
+	::SendMessage(::GetDlgItem(_hSelf, IDFINDWHAT), WM_SETFONT, reinterpret_cast<WPARAM>(_hComboBoxFont), MAKELPARAM(FALSE, 0));
+}
+
+void FindReplaceDlg::setFont()
+{
+	static const WORD fontSizeBase = NppParameters::getInstance().getDlgFontSize();
+
+	auto hFont = reinterpret_cast<HFONT>(::SendMessage(::GetDlgItem(_hSelf, IDFINDWHAT), WM_GETFONT, 0, 0));
+
+	// Change ComboBox height to accomodate High-DPI settings.
+	// ComboBoxes are scaled using the font used in them, however this results in weird optics
+	// on scaling > 200% (192 DPI). Using this method we accomodate these scalings way better
+	// than the OS does with the current dpiAware manifest...
+
+	LOGFONT lf{};
+	::GetObjectW(hFont, sizeof(LOGFONT), &lf);
+	static const int fontSize = DPIManagerV2::scaleFontForFactor(fontSizeBase + 8);
+	static const int fontSizeCorrection = DPIManagerV2::scaleFontForFactor(5);
+	lf.lfHeight = -(_dpiManager.scale(fontSize) - fontSizeCorrection);
+
+	if (_hComboBoxFont != nullptr)
+	{
+		::DeleteObject(_hComboBoxFont);
+		_hComboBoxFont = nullptr;
+	}
+
+	_hComboBoxFont = ::CreateFontIndirectW(&lf);
+
+	for (const auto comboBoxId : { IDFINDWHAT, IDREPLACEWITH, IDD_FINDINFILES_FILTERS_COMBO, IDD_FINDINFILES_DIR_COMBO })
+	{
+		::SendMessage(::GetDlgItem(_hSelf, comboBoxId), WM_SETFONT, reinterpret_cast<WPARAM>(_hComboBoxFont), MAKELPARAM(TRUE, 0));
+	}
+
+	if (_hLargerBolderFont != nullptr)
+	{
+		::DeleteObject(_hLargerBolderFont);
+		_hLargerBolderFont = nullptr;
+	}
+
+	// "⇅" enlargement
+	_hLargerBolderFont = createFont(L"Courier New", fontSizeBase + 5, true, _hSelf);
+	::SendMessage(_hSwapButton, WM_SETFONT, reinterpret_cast<WPARAM>(_hLargerBolderFont), MAKELPARAM(TRUE, 0));
+
+	if (_hCourrierNewFont != nullptr)
+	{
+		::DeleteObject(_hCourrierNewFont);
+		_hCourrierNewFont = nullptr;
+	}
+
+	// Make "˄" & "˅" look better
+	_hCourrierNewFont = createFont(L"Courier New", fontSizeBase + 3, false, _hSelf);
+	::SendMessage(::GetDlgItem(_hSelf, IDD_RESIZE_TOGGLE_BUTTON), WM_SETFONT, reinterpret_cast<WPARAM>(_hCourrierNewFont), MAKELPARAM(TRUE, 0));
 }
 
 std::mutex findOps_mutex;
@@ -1426,7 +1622,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 
 		case WM_CTLCOLOREDIT:
 		{
-			return NppDarkMode::onCtlColorSofter(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorCtrl(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_CTLCOLORLISTBOX:
@@ -1435,9 +1631,20 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 		}
 
 		case WM_CTLCOLORDLG:
+		{
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
+		}
+
 		case WM_CTLCOLORSTATIC:
 		{
-			return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wParam));
+			auto hdc = reinterpret_cast<HDC>(wParam);
+			const int dlgCtrlID = ::GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
+			if (dlgCtrlID == IDC_FIF_FILTER_TIP_STATIC)
+			{
+				return NppDarkMode::onCtlColorDlgLinkText(hdc, true);
+			}
+
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_PRINTCLIENT:
@@ -1455,7 +1662,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 			{
 				RECT rc{};
 				getClientRect(rc);
-				::FillRect(reinterpret_cast<HDC>(wParam), &rc, NppDarkMode::getDarkerBackgroundBrush());
+				::FillRect(reinterpret_cast<HDC>(wParam), &rc, NppDarkMode::getDlgBackgroundBrush());
 				return TRUE;
 			}
 			break;
@@ -1465,8 +1672,12 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 		{
 			NppDarkMode::setDarkTooltips(_shiftTrickUpTip, NppDarkMode::ToolTipsType::tooltip);
 			NppDarkMode::setDarkTooltips(_2ButtonsTip, NppDarkMode::ToolTipsType::tooltip);
+			NppDarkMode::setDarkTooltips(_confirmDlgTip, NppDarkMode::ToolTipsType::tooltip);
+			NppDarkMode::setDarkTooltips(_replaceAndStopTip, NppDarkMode::ToolTipsType::tooltip);
 			NppDarkMode::setDarkTooltips(_filterTip, NppDarkMode::ToolTipsType::tooltip);
-
+			NppDarkMode::setDarkTooltips(_dirFromActiveDocTip, NppDarkMode::ToolTipsType::tooltip);
+			NppDarkMode::setDarkTooltips(_hiliteModeTip, NppDarkMode::ToolTipsType::tooltip);
+			
 			if (_statusbarTooltipWnd)
 			{
 				NppDarkMode::setDarkTooltips(_statusbarTooltipWnd, NppDarkMode::ToolTipsType::tooltip);
@@ -1482,103 +1693,90 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 			return TRUE;
 		}
 
+		case NPPM_INTERNAL_INVISIBLECHARSINFINDWHAT:
+		{
+			setStatusMessageWithInvisibleCharsWarning();
+			return TRUE;
+		}
+
 		case WM_INITDIALOG :
 		{
 			NppDarkMode::autoSubclassAndThemeChildControls(_hSelf);
+			NppDarkMode::autoSubclassAndThemeWindowNotify(_hSelf);
 
 			HWND hFindCombo = ::GetDlgItem(_hSelf, IDFINDWHAT);
 			HWND hReplaceCombo = ::GetDlgItem(_hSelf, IDREPLACEWITH);
+
+			::SendMessage(hFindCombo, CB_LIMITTEXT, FINDREPLACE_MAXLENGTH * 2 - 1, 0);
+			::SendMessage(hReplaceCombo, CB_LIMITTEXT, FINDREPLACE_MAXLENGTH * 2 - 1, 0);
+
 			HWND hFiltersCombo = ::GetDlgItem(_hSelf, IDD_FINDINFILES_FILTERS_COMBO);
 			HWND hDirCombo = ::GetDlgItem(_hSelf, IDD_FINDINFILES_DIR_COMBO);
 
 			// Change handler of edit element in the comboboxes to support Ctrl+Backspace
 			COMBOBOXINFO cbinfo{};
 			cbinfo.cbSize = sizeof(COMBOBOXINFO);
-			GetComboBoxInfo(hFindCombo, &cbinfo);
-			if (!cbinfo.hwndItem) return FALSE;
-
-			originalComboEditProc = reinterpret_cast<WNDPROC>(SetWindowLongPtr(cbinfo.hwndItem, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(comboEditProc)));
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cbinfo.hwndCombo));
-			GetComboBoxInfo(hReplaceCombo, &cbinfo);
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(comboEditProc));
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cbinfo.hwndCombo));
-			GetComboBoxInfo(hFiltersCombo, &cbinfo);
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(comboEditProc));
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cbinfo.hwndCombo));
-			GetComboBoxInfo(hDirCombo, &cbinfo);
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(comboEditProc));
-			SetWindowLongPtr(cbinfo.hwndItem, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cbinfo.hwndCombo));
-
-			setDpi();
-
-			HFONT hFont = nullptr;
-			const bool isMonospaced = NppParameters::getInstance().getNppGUI()._monospacedFontFindDlg;
-			if (isMonospaced)
+			for (const auto& hCombo : { hFindCombo, hReplaceCombo, hFiltersCombo, hDirCombo })
 			{
-				hFont = createFont(L"Courier New", 8, false, _hSelf);
-			}
-			else
-			{
-				hFont = reinterpret_cast<HFONT>(::SendMessage(hFindCombo, WM_GETFONT, 0, 0));
+				if (::GetComboBoxInfo(hCombo, &cbinfo) == FALSE || cbinfo.hwndItem == nullptr)
+					return FALSE;
+
+				::SetWindowSubclass(cbinfo.hwndItem, FindReplaceDlg::ComboEditProc, static_cast<UINT_PTR>(SubclassID::first), reinterpret_cast<DWORD_PTR>(cbinfo.hwndCombo));
 			}
 			
-			// Change ComboBox height to accomodate High-DPI settings.
-			// ComboBoxes are scaled using the font used in them, however this results in weird optics
-			// on scaling > 200% (192 DPI). Using this method we accomodate these scalings way better
-			// than the OS does with the current dpiAware.manifest...
+			setDpi();
 
-			LOGFONT lf{};
-			::GetObject(hFont, sizeof(lf), &lf);
-			lf.lfHeight = -(_dpiManager.scale(16) - 5);
-			_hComboBoxFont = ::CreateFontIndirect(&lf);
+			NppParameters& nppParams = NppParameters::getInstance();
+			const NppGUI& nppGUI = nppParams.getNppGUI();
 
-			for (const auto& hComboBox : { hFindCombo, hReplaceCombo, hFiltersCombo, hDirCombo })
-			{
-				::SendMessage(hComboBox, WM_SETFONT, reinterpret_cast<WPARAM>(_hComboBoxFont), MAKELPARAM(TRUE, 0));
-			}
-
-			if (isMonospaced && hFont != nullptr)
-				::DeleteObject(hFont);
-
-			 NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+			 NativeLangSpeaker *pNativeSpeaker = nppParams.getNativeLangSpeaker();
 
 			 wstring searchButtonTip = pNativeSpeaker->getLocalizedStrFromID("shift-change-direction-tip", L"Use Shift+Enter to search in the opposite direction.");
-			 _shiftTrickUpTip = CreateToolTip(IDOK, _hSelf, _hInst, const_cast<PTSTR>(searchButtonTip.c_str()), _isRTL);
+			 _shiftTrickUpTip = createToolTip(IDOK, _hSelf, _hInst, searchButtonTip.data(), _isRTL);
 
-			 wstring checkboxTip = pNativeSpeaker->getLocalizedStrFromID("two-find-buttons-tip", L"2 find buttons mode");
-			 _2ButtonsTip = CreateToolTip(IDC_2_BUTTONS_MODE, _hSelf, _hInst, const_cast<PTSTR>(checkboxTip.c_str()), _isRTL);
+			 wstring checkbox2ModeTip = pNativeSpeaker->getLocalizedStrFromID("two-find-buttons-tip", L"2 find buttons mode");
+			 _2ButtonsTip = createToolTip(IDC_2_BUTTONS_MODE, _hSelf, _hInst, checkbox2ModeTip.data(), _isRTL);
+
+			 wstring checkboxConfirmDlgTip = pNativeSpeaker->getLocalizedStrFromID("confirm-replace-in-all-open-docs-tip", L"Confirm \"Replace All in All Opened Documents\" action");
+			 _confirmDlgTip = createToolTip(IDC_CONFIRMREPLACEOPENDOCS, _hSelf, _hInst, checkboxConfirmDlgTip.data(), _isRTL);
+
+			 wstring checkboxReplaceAndStopTip = pNativeSpeaker->getLocalizedStrFromID("replace-and-stop-tip", L"After replacing, don't move to the following occurrence");
+			 _replaceAndStopTip = createToolTip(IDC_REPLACEANDSTOP, _hSelf, _hInst, checkboxReplaceAndStopTip.data(), _isRTL);
 
 			 wstring findInFilesFilterTip = pNativeSpeaker->getLocalizedStrFromID("find-in-files-filter-tip", L"Find in cpp, cxx, h, hxx && hpp:\r*.cpp *.cxx *.h *.hxx *.hpp\r\rFind in all files except exe, obj && log:\r*.* !*.exe !*.obj !*.log\r\rFind in all files but exclude folders tests, bin && bin64:\r*.* !\\tests !\\bin*\r\rFind in all files but exclude all folders log or logs recursively:\r*.* !+\\log*");
-			 _filterTip = CreateToolTip(IDD_FINDINFILES_FILTERS_STATIC, _hSelf, _hInst, const_cast<PTSTR>(findInFilesFilterTip.c_str()), _isRTL);
+			 _filterTip = createToolTip(IDC_FIF_FILTER_TIP_STATIC, _hSelf, _hInst, findInFilesFilterTip.data(), _isRTL);
+
+			 wstring dirFromActiveDocTip = pNativeSpeaker->getLocalizedStrFromID("find-in-files-dir-from-active-doc-tip", L"Fill directory field based on active document");
+			 _dirFromActiveDocTip = createToolTip(IDD_FINDINFILES_SETDIRFROMDOC_BUTTON, _hSelf, _hInst, dirFromActiveDocTip.data(), _isRTL);
+
+			 wstring hiliteModeTip = pNativeSpeaker->getLocalizedStrFromID("find-highlight-mode-tip", L"Highlight all matches of the current search in the active document while typing");
+			 _hiliteModeTip = createToolTip(IDC_HIGHLIGHT_MODE, _hSelf, _hInst, hiliteModeTip.data(), _isRTL);
 
 			::SetWindowTextW(::GetDlgItem(_hSelf, IDC_FINDPREV), L"▲");
 			::SetWindowTextW(::GetDlgItem(_hSelf, IDC_FINDNEXT), L"▼ Find Next");
 
 			_hSwapButton = ::GetDlgItem(_hSelf, IDD_FINDREPLACE_SWAP_BUTTON);
-			::SetWindowLongPtr(_hSwapButton, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-			_oldSwapButtonProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(_hSwapButton, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(swapButtonProc)));
 			::SetWindowTextW(_hSwapButton, L"⇅");
 
 			::SetWindowTextW(::GetDlgItem(_hSelf, IDD_RESIZE_TOGGLE_BUTTON), L"˄");
 
-			// "⇅" enlargement
-			_hLargerBolderFont = createFont(L"Courier New", 14, true, _hSelf);
-			::SendMessage(_hSwapButton, WM_SETFONT, reinterpret_cast<WPARAM>(_hLargerBolderFont), MAKELPARAM(TRUE, 0));
+			if (nppGUI._monospacedFontFindDlg)
+			{
+				setMonospaceFont();
+			}
 
-			// Make "˄" & "˅" look better
-			_hCourrierNewFont = createFont(L"Courier New", 12, false, _hSelf);
-			::SendDlgItemMessage(_hSelf, IDD_RESIZE_TOGGLE_BUTTON, WM_SETFONT, reinterpret_cast<WPARAM>(_hCourrierNewFont), MAKELPARAM(TRUE, 0));
+			setFont();
 
 			return TRUE;
 		}
 
-		case WM_DRAWITEM :
+		case WM_DRAWITEM:
 		{
-			drawItem((DRAWITEMSTRUCT *)lParam);
+			drawStatusBarItem(reinterpret_cast<DRAWITEMSTRUCT*>(lParam));
 			return TRUE;
 		}
 
-		case WM_HSCROLL :
+		case WM_HSCROLL:
 		{
 			if (reinterpret_cast<HWND>(lParam) == ::GetDlgItem(_hSelf, IDC_PERCENTAGE_SLIDER))
 			{
@@ -1587,10 +1785,31 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				findHistory._transparency = percent;
 				if (isCheckedOrNot(IDC_TRANSPARENT_ALWAYS_RADIO))
 				{
-					(NppParameters::getInstance()).SetTransparent(_hSelf, percent);
+					NppParameters::setTransparent(_hSelf, percent);
 				}
 			}
 			return TRUE;
+		}
+
+		case WM_TIMER:
+		{
+			if (wParam == IDT_FINDDLG_HIGHLIGHT_TIMER)
+			{
+				::KillTimer(_hSelf, IDT_FINDDLG_HIGHLIGHT_TIMER);
+				updateMatchHighlighting();
+				return TRUE;
+			}
+			return FALSE;
+		}
+
+		case WM_SHOWWINDOW:
+		{
+			// sent before the dialog is hidden, however it is closed, and when it is shown again with its owner
+			if (wParam)
+				updateMatchHighlightingLater();
+			else
+				clearMatchHighlighting();
+			return FALSE;
 		}
 
 		case WM_NOTIFY:
@@ -1647,6 +1866,8 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 
 		case WM_ACTIVATE :
 		{
+			bool isInSelectionAutoChange = false;
+
 			if (LOWORD(wParam) == WA_ACTIVE || LOWORD(wParam) == WA_CLICKACTIVE)
 			{
 				Sci_CharacterRangeFull cr = (*_ppEditView)->getSelection();
@@ -1664,6 +1885,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				enableFindDlgItem(IDC_IN_SELECTION_CHECK, inSelEnabled);
 
 				bool inSelChecked = isCheckedOrNot(IDC_IN_SELECTION_CHECK);
+				bool origInSelChecked = inSelChecked;
 
 				const NppGUI& nppGui = (NppParameters::getInstance()).getNppGUI();
 				if (nppGui._inSelectionAutocheckThreshold != 0)
@@ -1675,6 +1897,29 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					setChecked(IDC_IN_SELECTION_CHECK, inSelChecked);
 				}
 
+				/*
+				In the scenario where the user clicks the action button (Count, 
+				Find All in Current Document, Replace All, Mark All, or Clear All marks) 
+				without activating the Find/Replace dialog, the "In Selection" checkbox could 
+				be auto-changed after the button click. To prevent the search from running with 
+				this unintended state, the search message has been removed from the queue. 
+				Then, launch a message box to alert the user that the search didn't run and 
+				they need to verify the settings.
+				*/
+				if (inSelChecked != origInSelChecked)
+				{
+					const std::vector<int> inSelActionIds = { IDCCOUNTALL, IDC_FINDALL_CURRENTFILE, IDREPLACEALL, IDCMARKALL, IDC_CLEAR_ALL };
+					for (const auto& id : inSelActionIds)
+					{
+						MSG msg;
+						if (PeekMessage(&msg, ::GetDlgItem(_hSelf, id), 0, 0, PM_REMOVE))
+						{
+							isInSelectionAutoChange = true;
+							break;
+						}
+					}
+				}
+
 				_options._isInSelection = inSelEnabled && inSelChecked;
 			}
 
@@ -1683,11 +1928,11 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				if (LOWORD(wParam) == WA_INACTIVE && isVisible())
 				{
 					int percent = static_cast<int32_t>(::SendDlgItemMessage(_hSelf, IDC_PERCENTAGE_SLIDER, TBM_GETPOS, 0, 0));
-					(NppParameters::getInstance()).SetTransparent(_hSelf, percent);
+					NppParameters::setTransparent(_hSelf, percent);
 				}
 				else
 				{
-					(NppParameters::getInstance()).removeTransparent(_hSelf);
+					NppParameters::removeTransparent(_hSelf);
 				}
 			}
 
@@ -1701,107 +1946,47 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 			{
 				enableFindDlgItem(IDREDOTMATCHNL, false);
 			}
+
 			enableProjectCheckmarks();
-			return TRUE;
+
+			if (isInSelectionAutoChange)
+			{
+				NppParameters& nppParamInst = NppParameters::getInstance();
+				(nppParamInst.getNativeLangSpeaker())->messageBox(
+					"FindAutoChangeOfInSelectionWarning",
+					_hSelf,
+					L"The \"In selection\" checkbox state has been automatically modified.\r\n"
+					L"Please verify the search condition before performing the action.",
+					L"Search warning",
+					MB_OK | MB_APPLMODAL);
+			}
+
+			return 0;
 		}
 
 		case NPPM_MODELESSDIALOG :
 			return ::SendMessage(_hParent, NPPM_MODELESSDIALOG, wParam, lParam);
 
-		case WM_GETDPISCALEDSIZE:
-		{
-			auto newSize = reinterpret_cast<SIZE*>(lParam);
-
-			RECT rcClient{};
-			getClientRect(rcClient);
-
-			const UINT newDpi = static_cast<UINT>(wParam);
-			const UINT prevDpi = _dpiManager.getDpi();
-
-			const bool isLessModeOn = NppParameters::getInstance().getNppGUI()._findWindowLessMode;
-
-			RECT rcStatusBar{};
-			::GetWindowRect(_statusBar.getHSelf(), &rcStatusBar);
-
-			rcClient.right = _dpiManager.scale(rcClient.right - rcClient.left, newDpi, prevDpi);
-			rcClient.bottom = _dpiManager.scale((isLessModeOn ? _lesssModeHeight : _szMinDialog.cy) + (rcStatusBar.bottom - rcStatusBar.top), newDpi, prevDpi);
-
-			LONG xBorder = 0;
-			LONG yBorder = 0;
-
-			const auto style = static_cast<DWORD>(::GetWindowLongPtr(_hSelf, GWL_STYLE));
-			const auto exStyle = static_cast<DWORD>(::GetWindowLongPtr(_hSelf, GWL_EXSTYLE));
-			if (_dpiManager.adjustWindowRectExForDpi(&rcClient, style, FALSE, exStyle, newDpi) == FALSE)
-			{
-				const LONG padding = _dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER, newDpi);
-				xBorder = (_dpiManager.getSystemMetricsForDpi(SM_CXFRAME, newDpi) + padding) * 2;
-				yBorder = (_dpiManager.getSystemMetricsForDpi(SM_CYFRAME, newDpi) + padding) * 2 + _dpiManager.getSystemMetricsForDpi(SM_CYCAPTION, newDpi);
-			}
-
-			newSize->cx = (rcClient.right - rcClient.left) + xBorder;
-			newSize->cy = (rcClient.bottom - rcClient.top) + yBorder;
-
-			if (prevDpi > newDpi)
-			{
-				const auto padding = static_cast<LONG>(_dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER, newDpi));
-				newSize->cx += padding;
-				newSize->cy += padding;
-			}
-
-			return TRUE;
-		}
-
 		case WM_DPICHANGED:
 		{
+			::SendMessage(_statusBar.getHSelf(), WM_DPICHANGED, wParam, lParam);
+
 			const UINT prevDpi = _dpiManager.getDpi();
 			_dpiManager.setDpiWP(wParam);
+			const UINT dpi = _dpiManager.getDpi();
 
-			if (_hLargerBolderFont)
-				::DeleteObject(_hLargerBolderFont);
+			setFont();
 
-			if (_hCourrierNewFont)
-				::DeleteObject(_hCourrierNewFont);
+			setMinHeightAndBordersMetrics();
 
-			if (_hComboBoxFont)
-				::DeleteObject(_hComboBoxFont);
-
-			_hLargerBolderFont = createFont(L"Courier New", 14, true, _hSelf);
-			::SendMessage(_hSwapButton, WM_SETFONT, reinterpret_cast<WPARAM>(_hLargerBolderFont), MAKELPARAM(TRUE, 0));
-
-			_hCourrierNewFont = createFont(L"Courier New", 12, false, _hSelf);
-			::SendDlgItemMessage(_hSelf, IDD_RESIZE_TOGGLE_BUTTON, WM_SETFONT, reinterpret_cast<WPARAM>(_hCourrierNewFont), MAKELPARAM(TRUE, 0));
-
-			LOGFONT lf{};
-			HFONT font = reinterpret_cast<HFONT>(::SendDlgItemMessage(_hSelf, IDFINDWHAT, WM_GETFONT, 0, 0));
-			::GetObject(font, sizeof(lf), &lf);
-			lf.lfHeight = -(_dpiManager.scale(16) - 5);
-			_hComboBoxFont = ::CreateFontIndirect(&lf);
-
-			for (auto idComboBox : { IDFINDWHAT, IDREPLACEWITH, IDD_FINDINFILES_FILTERS_COMBO, IDD_FINDINFILES_DIR_COMBO })
-			{
-				::SendDlgItemMessage(_hSelf, idComboBox, WM_SETFONT, reinterpret_cast<WPARAM>(_hComboBoxFont), MAKELPARAM(TRUE, 0));
-			}
-
-			RECT rcStatusBar{};
-			::GetWindowRect(_statusBar.getHSelf(), &rcStatusBar);
-
-			const LONG padding = _dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER);
-			_szBorder.cx = ((_dpiManager.getSystemMetricsForDpi(SM_CXFRAME) + padding) * 2);
-			_szBorder.cy = ((_dpiManager.getSystemMetricsForDpi(SM_CYFRAME) + padding) * 2
-				+ _dpiManager.getSystemMetricsForDpi(SM_CYCAPTION)
-				+ (rcStatusBar.bottom - rcStatusBar.top));
-
-			if (prevDpi > _dpiManager.getDpi())
+			if (prevDpi > dpi)
 			{
 				const auto padding = static_cast<LONG>(_dpiManager.getSystemMetricsForDpi(SM_CXPADDEDBORDER));
 				_szBorder.cx += padding;
 				_szBorder.cy += padding;
 			}
 
-			const UINT dpi = _dpiManager.getDpi();
 			_szMinDialog.cx = _dpiManager.scale(_szMinDialog.cx, dpi, prevDpi);
-			_szMinDialog.cy = _dpiManager.scale(_szMinDialog.cy, dpi, prevDpi);
-			_lesssModeHeight = _dpiManager.scale(_lesssModeHeight, dpi, prevDpi);
 
 			setPositionDpi(lParam, SWP_NOZORDER | SWP_NOACTIVATE);
 
@@ -1813,6 +1998,14 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 			return TRUE;
 		}
 
+		case WM_NCLBUTTONDOWN:
+		{
+			if (_maxLenOnSearchTip.isValid())
+			{
+				_maxLenOnSearchTip.hide();
+			}
+			return FALSE;
+		}
 
 		case WM_COMMAND:
 		{
@@ -1821,6 +2014,109 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 			FindHistory & findHistory = nppParamInst.getFindHistory();
 			switch (LOWORD(wParam))
 			{
+				case IDFINDWHAT:
+				case IDREPLACEWITH:
+				{
+					if (LOWORD(wParam) == IDFINDWHAT && (HIWORD(wParam) == CBN_EDITUPDATE || HIWORD(wParam) == CBN_SELCHANGE))
+						updateMatchHighlightingLater();
+
+					if (HIWORD(wParam) == CBN_EDITUPDATE)
+					{
+						HWND hComboBox = ::GetDlgItem(_hSelf, LOWORD(wParam));
+						HWND hEdit = GetWindow(hComboBox, GW_CHILD);
+						if (!hEdit)
+							return FALSE;
+
+						static int maxLength = (int)SendMessage(hEdit, EM_GETLIMITTEXT, 0, 0);
+						LRESULT length = ::GetWindowTextLength(hEdit);
+
+						if (length >= maxLength) // should be (FINDREPLACE_MAXLENGTH * 2 - 1)
+						{
+							if (!_maxLenOnSearchTip.isValid()) // Create the tooltip and add the tool ONLY ONCE
+							{
+								NativeLangSpeaker* pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
+								wstring tip = pNativeSpeaker->getLocalizedStrFromID("len-limit-exceeded-tip", L"Length limit exceeded: Your input may exceed the limit allowed and could have been truncated, and it won't be saved for the next session.");
+
+								static wstring maxLenOnSearchTip = tip;
+
+								bool isSuccessful = _maxLenOnSearchTip.init(_hInst, hComboBox, _hSelf, maxLenOnSearchTip.c_str(), _isRTL, 0, 170);
+
+								if (!isSuccessful)
+								{
+									return FALSE;
+								}
+
+								NppDarkMode::setDarkTooltips(_maxLenOnSearchTip.getTipHandle(), NppDarkMode::ToolTipsType::tooltip);
+							}
+							_maxLenOnSearchTip.show(ControlInfoTip::showPosition::beginning);
+							
+						}
+						else if (length > FINDREPLACE_MAXLENGTH - 1)
+						{
+							if (!_maxLenOnSearchTip.isValid()) // Create the tooltip and add the tool ONLY ONCE
+							{
+								NativeLangSpeaker* pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
+								wstring tip = pNativeSpeaker->getLocalizedStrFromID("max-len-on-search-tip", L"Your input may exceed the limit allowed and could have been truncated, and it won't be saved for the next session.");
+
+								static wstring maxLenOnSearchTip = tip;
+
+								bool isSuccessful = _maxLenOnSearchTip.init(_hInst, hComboBox, _hSelf, maxLenOnSearchTip.c_str(), _isRTL, 0, 170);
+
+								if (!isSuccessful)
+								{
+									return FALSE;
+								}
+
+								NppDarkMode::setDarkTooltips(_maxLenOnSearchTip.getTipHandle(), NppDarkMode::ToolTipsType::tooltip);
+							}
+							_maxLenOnSearchTip.show(ControlInfoTip::showPosition::beginning);
+						}
+						else if (length >= FINDREPLACE_MAXLENGTH2SAVE - 1) // FINDREPLACE_MAXLENGTH2SAVE < length < FINDREPLACE_MAXLENGTH
+						{
+							if (!_maxLenOnSearchTip.isValid()) // Create the tooltip and add the tool ONLY ONCE
+							{
+								NativeLangSpeaker* pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
+								wstring tip = pNativeSpeaker->getLocalizedStrFromID("max-len-on-save-tip", L"The length of your input is very long and may not be saved for your next session.");
+
+								static wstring maxLenOnSaveTip = tip;
+
+								bool isSuccessful = _maxLenOnSearchTip.init(_hInst, hComboBox, _hSelf, maxLenOnSaveTip.c_str(), _isRTL, 0, 170);
+
+								if (!isSuccessful)
+								{
+									return FALSE;
+								}
+
+								NppDarkMode::setDarkTooltips(_maxLenOnSearchTip.getTipHandle(), NppDarkMode::ToolTipsType::tooltip);
+							}
+							_maxLenOnSearchTip.show(ControlInfoTip::showPosition::beginning);
+						}
+						else
+						{
+							if (_maxLenOnSearchTip.isValid())
+							{
+								_maxLenOnSearchTip.hide();
+							}
+						}
+
+						// Remove status bar warning if it's present
+						removeStatusMessageWithInvisibleCharsWarning();
+					}
+					else if (HIWORD(wParam) == CBN_KILLFOCUS || HIWORD(wParam) == CBN_SELCHANGE)
+					{
+						if (_maxLenOnSearchTip.isValid())
+						{
+							_maxLenOnSearchTip.hide();
+						}
+
+						if (HIWORD(wParam) == CBN_SELCHANGE)
+						{
+							// Remove status bar warning if it's present
+							removeStatusMessageWithInvisibleCharsWarning();
+						}
+					}
+					return TRUE;
+				}
 //Single actions
 				case IDC_2_BUTTONS_MODE:
 				{
@@ -1832,6 +2128,13 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					showFindDlgItem(IDOK, !is2ButtonsMode);
 				}
 				break;
+
+				case IDC_HIGHLIGHT_MODE:
+				{
+					findHistory._findDlgHighlightMatches = isCheckedOrNot(IDC_HIGHLIGHT_MODE);
+					::SendMessage(_hParent, NPPM_INTERNAL_FINDDLGHIGHLIGHT, 0, 0);
+					return TRUE;
+				}
 
 				case IDCANCEL:
 					(*_ppEditView)->execute(SCI_CALLTIPCANCEL);
@@ -1902,15 +2205,15 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 						FindStatus findStatus = FSFound;
 						processFindNext(_options._str2Search.c_str(), _env, &findStatus);
 
-						NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+						NativeLangSpeaker *pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
 						if (findStatus == FSEndReached)
 						{
-							wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-end-reached", L"Find: Found the last occurrence from the top. The end of the document has been reached.");
+							wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-end-reached", FIND_STATUS_END_REACHED_TEXT);
 							setStatusbarMessage(msg, FSEndReached);
 						}
 						else if (findStatus == FSTopReached)
 						{
-							wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-top-reached", L"Find: Found the last occurrence from the bottom. The beginning of the document has been reached.");
+							wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-top-reached", FIND_STATUS_TOP_REACHED_TEXT);
 							setStatusbarMessage(msg, FSTopReached);
 						}
 					}
@@ -1928,7 +2231,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					{
 						_swapButtonStatus = swap;
 						::SetWindowTextW(_hSwapButton, L"⇅");
-						SendMessage(_hSwapButton, WM_SETFONT, (WPARAM)_hLargerBolderFont, MAKELPARAM(true, 0));
+						::SendMessage(_hSwapButton, WM_SETFONT, reinterpret_cast<WPARAM>(_hLargerBolderFont), MAKELPARAM(TRUE, 0));
 					}
 					::SendMessage(_hSelf, WM_COMMAND, IDD_FINDREPLACE_SWAP_BUTTON, 0);
 					return TRUE;
@@ -1940,7 +2243,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					{
 						_swapButtonStatus = down;
 						::SetWindowTextW(_hSwapButton, L"⤵");
-						SendMessage(_hSwapButton, WM_SETFONT, (WPARAM)_hLargerBolderFont, MAKELPARAM(true, 0));
+						::SendMessage(_hSwapButton, WM_SETFONT, reinterpret_cast<WPARAM>(_hLargerBolderFont), MAKELPARAM(TRUE, 0));
 					}
 					::SendMessage(_hSelf, WM_COMMAND, IDD_FINDREPLACE_SWAP_BUTTON, 0);
 					return TRUE;
@@ -1952,7 +2255,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					{
 						_swapButtonStatus = up;
 						::SetWindowTextW(_hSwapButton, L"⤴");
-						SendMessage(_hSwapButton, WM_SETFONT, (WPARAM)_hLargerBolderFont, MAKELPARAM(true, 0));
+						::SendMessage(_hSwapButton, WM_SETFONT, reinterpret_cast<WPARAM>(_hLargerBolderFont), MAKELPARAM(TRUE, 0));
 					}
 					::SendMessage(_hSelf, WM_COMMAND, IDD_FINDREPLACE_SWAP_BUTTON, 0);
 					return TRUE;
@@ -2092,6 +2395,14 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					}
 				}
 				return TRUE;
+
+				case IDC_REPLACEANDSTOP:
+				{
+					NppGUI& nppGUI = NppParameters::getInstance().getNppGUI();
+					nppGUI._replaceStopsWithoutFindingNext = isCheckedOrNot(IDC_REPLACEANDSTOP);
+				}
+				return TRUE;
+
 //Process actions
 				case IDC_FINDALL_OPENEDFILES :
 				{
@@ -2099,7 +2410,6 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					{
 						setStatusbarMessage(L"", FSNoMessage);
 						HWND hFindCombo = ::GetDlgItem(_hSelf, IDFINDWHAT);
-						combo2ExtendedMode(IDFINDWHAT);
 						_options._str2Search = getTextFromCombo(hFindCombo);
 						updateCombo(IDFINDWHAT);
 
@@ -2115,7 +2425,6 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				{
 					setStatusbarMessage(L"", FSNoMessage);
 					HWND hFindCombo = ::GetDlgItem(_hSelf, IDFINDWHAT);
-					combo2ExtendedMode(IDFINDWHAT);
 					_options._str2Search = getTextFromCombo(hFindCombo);
 					updateCombo(IDFINDWHAT);
 
@@ -2138,7 +2447,6 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					_options._filters = filters;
 
 					HWND hFindCombo = ::GetDlgItem(_hSelf, IDFINDWHAT);
-					combo2ExtendedMode(IDFINDWHAT);
 					_options._str2Search = getTextFromCombo(hFindCombo);
 					updateCombo(IDFINDWHAT);
 
@@ -2158,6 +2466,11 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 							if (isMacroRecording) saveInMacro(wParam, FR_OP_FIND + FR_OP_FIF);
 							findAllIn(FILES_IN_DIR);
 							nppParamInst._isFindReplacing = false;
+						}
+						else
+						{
+							// move input focus to "Directory:" edit control
+							::SendMessage(_hSelf, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(::GetDlgItem(_hSelf, IDD_FINDINFILES_DIR_COMBO)), TRUE);
 						}
 					}
 					else if (_currentStatus == FINDINPROJECTS_DLG)
@@ -2211,6 +2524,11 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 							nppParamInst._isFindReplacing = false;
 						}
 					}
+					else
+					{
+						// move input focus to "Directory:" edit control
+						::SendMessage(_hSelf, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(::GetDlgItem(_hSelf, IDD_FINDINFILES_DIR_COMBO)), TRUE);
+					}
 				}
 				return TRUE;
 
@@ -2241,14 +2559,20 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				}
 				return TRUE;
 
+				case IDC_CONFIRMREPLACEOPENDOCS:
+				{
+					NppGUI& nppGui = nppParamInst.getNppGUI();
+					nppGui._confirmReplaceInAllOpenDocs = isCheckedOrNot(IDC_CONFIRMREPLACEOPENDOCS);
+					return TRUE;
+				}
+
 				case IDC_REPLACE_OPENEDFILES :
 				{
 					std::lock_guard<std::mutex> lock(findOps_mutex);
 
 					if (_currentStatus == REPLACE_DLG)
 					{
-						NppParameters& nppParam = NppParameters::getInstance();
-						const NppGUI& nppGui = nppParam.getNppGUI();
+						const NppGUI& nppGui = nppParamInst.getNppGUI();
 						if (!nppGui._confirmReplaceInAllOpenDocs || replaceInOpenDocsConfirmCheck())
 						{
 							setStatusbarMessage(L"", FSNoMessage);
@@ -2276,7 +2600,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 						setStatusbarMessage(L"", FSNoMessage);
 						if ((*_ppEditView)->getCurrentBuffer()->isReadOnly())
 						{
-							NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+							NativeLangSpeaker *pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
 							wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-readonly", L"Replace: Cannot replace text. The current document is read only.");
 							setStatusbarMessage(msg, FSNotFound);
 							return TRUE;
@@ -2296,7 +2620,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 						nppParamInst._isFindReplacing = false;
 
 						
-						NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+						NativeLangSpeaker *pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
 						if (nbReplaced == FIND_INVALID_REGULAR_EXPRESSION)
 						{
 							setStatusbarMessageWithRegExprErr(*_ppEditView);
@@ -2325,7 +2649,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 
 							setStatusbarMessage(result, FSMessage, reasonMsg);
 						}
-						getFocus();
+						grabFocus();
 					}
 				}
 				return TRUE;
@@ -2341,7 +2665,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 
 						int nbCounted = processAll(ProcessCountAll, &_options);
 
-						NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+						NativeLangSpeaker *pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
 						if (nbCounted == FIND_INVALID_REGULAR_EXPRESSION)
 						{
 							setStatusbarMessageWithRegExprErr(*_ppEditView);
@@ -2356,7 +2680,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 							else //if (nbCounted == 0 || nbCounted > 1)
 							{
 								result = pNativeSpeaker->getLocalizedStrFromID("find-status-count-nb-matches", L"Count: $INT_REPLACE$ matches");
-								result = stringReplace(result, L"$INT_REPLACE$", std::to_wstring(nbCounted));
+								result = stringReplace(result, L"$INT_REPLACE$", commafyInt(nbCounted));
 							}
 							result += L" ";
 							result += getScopeInfoForStatusBar(&_options);
@@ -2367,6 +2691,11 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 							{
 								reasonMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-cannot-find-pebkac-maybe", noFoundPotentialReason);
 							}
+							else if (_options._regexEmptyStringFound)
+							{
+								reasonMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-regex-find-empty-string", regexEmptyFoundReason);
+							}
+
 
 							setStatusbarMessage(result, FSMessage, reasonMsg);
 						}
@@ -2374,7 +2703,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 						if (isMacroRecording)
 							saveInMacro(wParam, FR_OP_FIND);
 						
-						getFocus();
+						grabFocus();
 					}
 				}
 				return TRUE;
@@ -2394,7 +2723,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 						nppParamInst._isFindReplacing = false;
 
 						
-						NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+						NativeLangSpeaker *pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
 						if (nbMarked == FIND_INVALID_REGULAR_EXPRESSION)
 						{
 							setStatusbarMessageWithRegExprErr(*_ppEditView);
@@ -2420,11 +2749,15 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 							{
 								reasonMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-cannot-find-pebkac-maybe", noFoundPotentialReason);
 							}
+							else if (_options._regexEmptyStringFound)
+							{
+								reasonMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-regex-find-empty-string", regexEmptyFoundReason);
+							}
 
 							setStatusbarMessage(result, FSMessage, reasonMsg);
 						}
 						
-						getFocus();
+						grabFocus();
 					}
 				}
 				return TRUE;
@@ -2448,14 +2781,17 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 //Option actions
 				case IDREDOTMATCHNL:
 					findHistory._dotMatchesNewline = _options._dotMatchesNewline = isCheckedOrNot(IDREDOTMATCHNL);
+					updateMatchHighlighting();
 					return TRUE;
 
 				case IDWHOLEWORD :
 					findHistory._isMatchWord = _options._isWholeWord = isCheckedOrNot(IDWHOLEWORD);
+					updateMatchHighlighting();
 					return TRUE;
 
 				case IDMATCHCASE :
 					findHistory._isMatchCase = _options._isMatchCase = isCheckedOrNot(IDMATCHCASE);
+					updateMatchHighlighting();
 					return TRUE;
 
 				case IDNORMAL:
@@ -2507,6 +2843,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					enableFindDlgItem(IDC_BACKWARDDIRECTION, doEnable);
 					enableFindDlgItem(IDC_FINDPREV, doEnable);
 
+					updateMatchHighlighting();
 					return TRUE;
 				}
 
@@ -2554,13 +2891,13 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					if (isChecked)
 					{
 						::SendDlgItemMessage(_hSelf, IDC_TRANSPARENT_LOSSFOCUS_RADIO, BM_SETCHECK, BST_CHECKED, 0);
-						findHistory._transparencyMode = FindHistory::onLossingFocus;
+						findHistory._transparencyMode = FindHistory::onLosingFocus;
 					}
 					else
 					{
 						::SendDlgItemMessage(_hSelf, IDC_TRANSPARENT_LOSSFOCUS_RADIO, BM_SETCHECK, BST_UNCHECKED, 0);
 						::SendDlgItemMessage(_hSelf, IDC_TRANSPARENT_ALWAYS_RADIO, BM_SETCHECK, BST_UNCHECKED, 0);
-						(NppParameters::getInstance()).removeTransparent(_hSelf);
+						nppParamInst.removeTransparent(_hSelf);
 						findHistory._transparencyMode = FindHistory::none;
 					}
 
@@ -2570,15 +2907,15 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				case IDC_TRANSPARENT_ALWAYS_RADIO :
 				{
 					int percent = static_cast<int32_t>(::SendDlgItemMessage(_hSelf, IDC_PERCENTAGE_SLIDER, TBM_GETPOS, 0, 0));
-					(NppParameters::getInstance()).SetTransparent(_hSelf, percent);
-					findHistory._transparencyMode = FindHistory::persistant;
+					nppParamInst.setTransparent(_hSelf, percent);
+					findHistory._transparencyMode = FindHistory::persistent;
 				}
 				return TRUE;
 
 				case IDC_TRANSPARENT_LOSSFOCUS_RADIO :
 				{
-					(NppParameters::getInstance()).removeTransparent(_hSelf);
-					findHistory._transparencyMode = FindHistory::onLossingFocus;
+					nppParamInst.removeTransparent(_hSelf);
+					findHistory._transparencyMode = FindHistory::onLosingFocus;
 				}
 				return TRUE;
 
@@ -2588,7 +2925,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				case IDD_FINDINFILES_RECURSIVE_CHECK :
 				{
 					if (_currentStatus == FINDINFILES_DLG)
-						findHistory._isFifRecuisive = _options._isRecursive = isCheckedOrNot(IDD_FINDINFILES_RECURSIVE_CHECK);
+						findHistory._isFifRecursive = _options._isRecursive = isCheckedOrNot(IDD_FINDINFILES_RECURSIVE_CHECK);
 
 				}
 				return TRUE;
@@ -2625,28 +2962,20 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				}
 				return TRUE;
 
-				case IDD_FINDINFILES_FOLDERFOLLOWSDOC_CHECK :
+				case IDD_FINDINFILES_SETDIRFROMDOC_BUTTON :
 				{
-					if (_currentStatus == FINDINFILES_DLG)
-						findHistory._isFolderFollowDoc = isCheckedOrNot(IDD_FINDINFILES_FOLDERFOLLOWSDOC_CHECK);
-
-					if (findHistory._isFolderFollowDoc)
+					wstring currPath;
+					const Buffer* buf = (*_ppEditView)->getCurrentBuffer();
+					if (!(buf->getStatus() & (DOC_UNNAMED | DOC_DELETED)))
 					{
-						// Working directory depends on "Default Directory" preferences.
-						// It might be set to an absolute path value.
-						// So try to get the current buffer's path first.
-						wstring currPath;
-						const Buffer* buf = (*_ppEditView)->getCurrentBuffer();
-						if (!(buf->getStatus() & (DOC_UNNAMED | DOC_DELETED)))
-						{
-							currPath = buf->getFullPathName();
-							PathRemoveFileSpec(currPath);
-						}
-						if (currPath.empty() || !PathIsDirectory(currPath.c_str()))
-							currPath = NppParameters::getInstance().getWorkingDir();
-						::SetDlgItemText(_hSelf, IDD_FINDINFILES_DIR_COMBO, currPath.c_str());
+						currPath = buf->getFullPathName();
+						pathRemoveFileSpec(currPath);
 					}
 
+					if (!currPath.empty() && doesDirectoryExist(currPath.c_str()))
+					{
+						setFindInFilesDirFilter(currPath.c_str(), NULL);
+					}
 				}
 				return TRUE;
 
@@ -2654,7 +2983,7 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 				{
 					if (_currentStatus == FINDINFILES_DLG)
 					{
-						NativeLangSpeaker* pNativeSpeaker = NppParameters::getInstance().getNativeLangSpeaker();
+						NativeLangSpeaker* pNativeSpeaker = nppParamInst.getNativeLangSpeaker();
 						const wstring title = pNativeSpeaker->getLocalizedStrFromID("find-in-files-select-folder", L"Select a folder to search from");
 						folderBrowser(_hSelf, title, IDD_FINDINFILES_DIR_COMBO, _options._directory.c_str());
 					}
@@ -2666,19 +2995,19 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 					RECT rc{};
 					getWindowRect(rc);
 					LONG w = rc.right - rc.left;
-					bool& isLessModeOn = NppParameters::getInstance().getNppGUI()._findWindowLessMode;
+					bool& isLessModeOn = nppParamInst.getNppGUI()._findWindowLessMode;
 					isLessModeOn = !isLessModeOn;
 					long dlgH = (isLessModeOn ? _lesssModeHeight : _szMinDialog.cy) + _szBorder.cy;
 
 					DIALOG_TYPE dlgT = getCurrentStatus();
 					calcAndSetCtrlsPos(dlgT, true);
 
-					::SetWindowPos(_hSelf, nullptr, 0, 0, w, dlgH, SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW);
-
 					hideOrShowCtrl4reduceOrNormalMode(dlgT);
 
 					::SetDlgItemText(_hSelf, IDD_RESIZE_TOGGLE_BUTTON, isLessModeOn ? L"˅" : L"˄");
-					
+
+					::SetWindowPos(_hSelf, nullptr, 0, 0, w, dlgH, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
 					redraw();
 				}
 				return TRUE;
@@ -2696,7 +3025,8 @@ intptr_t CALLBACK FindReplaceDlg::run_dlgProc(UINT message, WPARAM wParam, LPARA
 // true  : the text2find is found
 // false : the text2find is not found
 
-bool FindReplaceDlg::processFindNext(const wchar_t *txt2find, const FindOption *options, FindStatus *oFindStatus, FindNextType findNextType /* = FINDNEXTTYPE_FINDNEXT */)
+bool FindReplaceDlg::processFindNext(const wchar_t* txt2find,
+	const FindOption* options, FindStatus* oFindStatus, FindNextType findNextType /* = FINDNEXTTYPE_FINDNEXT */, MatchPosition* pMatch)
 {
 	if (oFindStatus)
 		*oFindStatus = FSFound;
@@ -2705,6 +3035,32 @@ bool FindReplaceDlg::processFindNext(const wchar_t *txt2find, const FindOption *
 		return false;
 
 	const FindOption *pOptions = options?options:_env;
+	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+
+	// If txt2find contains non-ANSI characters and document type is ANSI, search cannot match
+	if (isSearchUnicodeCharOnAnsi(txt2find))
+	{
+		if (oFindStatus)
+			*oFindStatus = FSNotFound;
+
+		// Show warning for regex (could work in theory, but we disallow it to prevent unexpected behavior)
+		if (pOptions->_incrementalType == NotIncremental) //incremental search doesn't trigger messages
+		{
+			setStatusMessageNotFound(txt2find);
+
+			// if the dialog is not shown, pass the focus to his parent(ie. Notepad++)
+			if (!::IsWindowVisible(_hSelf))
+			{
+				(*_ppEditView)->grabFocus();
+			}
+			else
+			{
+				::SetFocus(::GetDlgItem(_hSelf, IDFINDWHAT));
+			}
+		}
+		return false;
+
+	}
 
 	(*_ppEditView)->execute(SCI_CALLTIPCANCEL);
 
@@ -2788,7 +3144,6 @@ bool FindReplaceDlg::processFindNext(const wchar_t *txt2find, const FindOption *
 
 	(*_ppEditView)->execute(SCI_SETSEARCHFLAGS, flags);
 
-
 	posFind = (*_ppEditView)->searchInTarget(pText, stringSizeFind, startPosition, endPosition);
 	if (posFind == -1) //no match found in target, check if a new target should be used
 	{
@@ -2819,35 +3174,20 @@ bool FindReplaceDlg::processFindNext(const wchar_t *txt2find, const FindOption *
 			if (oFindStatus)
 				*oFindStatus = FSNotFound;
 			//failed, or failed twice with wrap
-			if (pOptions->_incrementalType == NotIncremental) //incremental search doesnt trigger messages
+			if (pOptions->_incrementalType == NotIncremental) //incremental search doesn't trigger messages
 			{
-				NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
-				wstring warningMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-cannot-find", L"Find: Can't find the text \"$STR_REPLACE$\"");
-				wstring newTxt2find = stringReplace(txt2find, L"&", L"&&");
-
-				if (newTxt2find.length() > 32) // truncate the search string to display, if the search string is too long
-				{
-					newTxt2find.erase(28);
-					newTxt2find += L"...";
-				}
-
-				warningMsg = stringReplace(warningMsg, L"$STR_REPLACE$", newTxt2find);
-
-				warningMsg += L" ";
-				warningMsg += getScopeInfoForStatusBar(&_options);
-
 				wstring reasonMsg;
 				bool isTheMostLaxMode = _options._isWrapAround && !_options._isMatchCase && !_options._isWholeWord;
 				if (!isTheMostLaxMode)
 				{
 					reasonMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-cannot-find-pebkac-maybe", noFoundPotentialReason);
 				}
-				setStatusbarMessage(warningMsg, FSNotFound, reasonMsg);
+				setStatusMessageNotFound(txt2find, reasonMsg);
 
 				// if the dialog is not shown, pass the focus to his parent(ie. Notepad++)
 				if (!::IsWindowVisible(_hSelf))
 				{
-					(*_ppEditView)->getFocus();
+					(*_ppEditView)->grabFocus();
 				}
 				else
 				{
@@ -2861,6 +3201,7 @@ bool FindReplaceDlg::processFindNext(const wchar_t *txt2find, const FindOption *
 	else if (posFind == FIND_INVALID_REGULAR_EXPRESSION)
 	{ // error
 		setStatusbarMessageWithRegExprErr(*_ppEditView);
+		delete[] pText;
 		return false;
 	}
 
@@ -2876,15 +3217,19 @@ bool FindReplaceDlg::processFindNext(const wchar_t *txt2find, const FindOption *
 	// Show a calltip for a zero length match
 	if (start == end)
 	{
-		NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
-		wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-regex-zero-length-match", L"zero length match");
-		msg = L"^ " + msg;
-		(*_ppEditView)->showCallTip(start, msg.c_str());
+		const std::string msg = "^ " + pNativeSpeaker->getLocalizedStrFromID("find-regex-zero-length-match", "zero length match");
+		(*_ppEditView)->showCallTip(start, msg);
 	}
 	if (static_cast<MacroStatus>(::SendMessage(_hParent, NPPM_GETCURRENTMACROSTATUS,0,0)) == MacroStatus::RecordInProgress)
 		(*_ppEditView)->execute(SCI_STARTRECORD);
 
 	delete [] pText;
+
+	if (pMatch)
+	{
+		pMatch->start = start;
+		pMatch->end = end;
+	}
 
 	return true;
 }
@@ -2900,9 +3245,10 @@ bool FindReplaceDlg::processReplace(const wchar_t *txt2find, const wchar_t *txt2
 	if (!txt2find || !txt2find[0] || !txt2replace)
 		return false;
 
+	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+
 	if ((*_ppEditView)->getCurrentBuffer()->isReadOnly())
 	{
-		NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 		wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-readonly", L"Replace: Cannot replace text. The current document is read only.");
 		setStatusbarMessage(msg, FSNotFound);
 		return false;
@@ -2911,6 +3257,25 @@ bool FindReplaceDlg::processReplace(const wchar_t *txt2find, const wchar_t *txt2
 	FindOption replaceOptions = options ? *options : *_env;
 	replaceOptions._incrementalType = FirstIncremental;
 
+	// If txt2find contains non-ANSI characters and document type is ANSI, search cannot match
+	if (isSearchUnicodeCharOnAnsi(txt2find))
+	{
+		wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-not-found", L"Replace: no occurrence was found");
+
+		msg += L" ";
+		msg += getScopeInfoForStatusBar(&_options);
+
+		setStatusbarMessage(msg, FSNotFound);
+
+		return false;
+	}
+	else if (isSearchUnicodeCharOnAnsi(txt2replace))
+	{
+		wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-invalid-replace-chars", L"Replace: can't replace with non-ANSI text in ANSI document");
+		setStatusbarMessage(msg, FSNotFound);
+		return false;
+	}
+	
 	Sci_CharacterRangeFull currentSelection = (*_ppEditView)->getSelection();
 	FindStatus status;
 	moreMatches = processFindNext(txt2find, &replaceOptions, &status, FINDNEXTTYPE_FINDNEXTFORREPLACE);
@@ -2949,8 +3314,6 @@ bool FindReplaceDlg::processReplace(const wchar_t *txt2find, const wchar_t *txt2
 			}
 			(*_ppEditView)->execute(SCI_SETSEL, start + replacedLen, start + replacedLen);
 
-			NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
-
 			NppParameters& nppParam = NppParameters::getInstance();
 			const NppGUI& nppGui = nppParam.getNppGUI();
 
@@ -2966,12 +3329,12 @@ bool FindReplaceDlg::processReplace(const wchar_t *txt2find, const wchar_t *txt2
 
 				if (status == FSEndReached)
 				{
-					wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-end-reached", L"Replace: Replaced the last occurrence from the top. The end of document has been reached.");
+					wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-end-reached", FIND_STATUS_REPLACE_END_REACHED_TEXT);
 					setStatusbarMessage(msg, FSEndReached);
 				}
 				else if (status == FSTopReached)
 				{
-					wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-top-reached", L"Replace: Replaced the last occurrence from the bottom. The begin of document has been reached.");
+					wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-top-reached", FIND_STATUS_REPLACE_TOP_REACHED_TEXT);
 					setStatusbarMessage(msg, FSTopReached);
 				}
 				else
@@ -2991,7 +3354,6 @@ bool FindReplaceDlg::processReplace(const wchar_t *txt2find, const wchar_t *txt2
 	{
 		if (_statusbarTooltipMsg.empty()) // Tooltip message non-empty means there's a find problem - so we keep the message as it is and not erase it
 		{
-			NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 			wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-not-found", L"Replace: no occurrence was found");
 
 			msg += L" ";
@@ -3026,19 +3388,37 @@ int FindReplaceDlg::markAll(const wchar_t *txt2find, int styleID)
 }
 
 
-int FindReplaceDlg::markAllInc(const FindOption *opt)
+int FindReplaceDlg::markAllInc(FindOption *opt)
 {
 	int nbFound = processAll(ProcessMarkAll_IncSearch, opt,  true);
 	return nbFound;
 }
 
-int FindReplaceDlg::processAll(ProcessOperation op, const FindOption *opt, bool isEntire, const FindersInfo *pFindersInfo, int colourStyleID)
+int FindReplaceDlg::processAll(ProcessOperation op, FindOption* opt,
+	bool isEntire, const FindersInfo* pFindersInfo, int colourStyleID, std::vector<MatchPosition>* pMatches)
 {
+	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 	if (op == ProcessReplaceAll && (*_ppEditView)->getCurrentBuffer()->isReadOnly())
 	{
-		NppParameters& nppParam = NppParameters::getInstance();
-		NativeLangSpeaker *pNativeSpeaker = nppParam.getNativeLangSpeaker();
 		wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replaceall-readonly", L"Replace All: Cannot replace text. The current document is read only.");
+		setStatusbarMessage(msg, FSNotFound);
+		return 0;
+	}
+
+	FindOption* pOptions = opt ? opt : _env;
+	const wchar_t* txt2find = pOptions->_str2Search.c_str();
+	const wchar_t* txt2replace = pOptions->_str4Replace.c_str();
+
+	// If txt2find contains non-ANSI characters and document type is ANSI, search cannot match
+	if (isSearchUnicodeCharOnAnsi(txt2find))
+	{
+		return 0;
+	}
+
+	// If txt2replace contains non-ANSI characters and document type is ANSI, the match cannot be replaced
+	if (isSearchUnicodeCharOnAnsi(txt2replace))
+	{
+		wstring msg = pNativeSpeaker->getLocalizedStrFromID("find-status-replace-invalid-replace-chars", L"Replace: can't replace with non-ANSI text in ANSI document");
 		setStatusbarMessage(msg, FSNotFound);
 		return 0;
 	}
@@ -3046,12 +3426,6 @@ int FindReplaceDlg::processAll(ProcessOperation op, const FindOption *opt, bool 
 	// Turn OFF all the notification of modification (SCN_MODIFIED) for the sake of performance
 	LRESULT notifFlag = (*_ppEditView)->execute(SCI_GETMODEVENTMASK);
 	(*_ppEditView)->execute(SCI_SETMODEVENTMASK, 0);
-
-
-
-	const FindOption *pOptions = opt?opt:_env;
-	const wchar_t *txt2find = pOptions->_str2Search.c_str();
-	const wchar_t *txt2replace = pOptions->_str4Replace.c_str();
 
 	Sci_CharacterRangeFull cr = (*_ppEditView)->getSelection();
 	size_t docLength = (*_ppEditView)->execute(SCI_GETLENGTH);
@@ -3109,8 +3483,7 @@ int FindReplaceDlg::processAll(ProcessOperation op, const FindOption *opt, bool 
 	findReplaceInfo._startRange = startPosition;
 	findReplaceInfo._endRange = endPosition;
 
-	int nbProcessed = processRange(op, findReplaceInfo, pFindersInfo, pOptions, colourStyleID);
-
+	int nbProcessed = processRange(op, findReplaceInfo, pFindersInfo, pOptions, colourStyleID, nullptr, pMatches);
 
 	// Turn ON the notifications after operations
 	(*_ppEditView)->execute(SCI_SETMODEVENTMASK, notifFlag);
@@ -3144,7 +3517,8 @@ int FindReplaceDlg::processAll(ProcessOperation op, const FindOption *opt, bool 
 	return nbProcessed;
 }
 
-int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findReplaceInfo, const FindersInfo * pFindersInfo, const FindOption *opt, int colourStyleID, ScintillaEditView *view2Process)
+int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo& findReplaceInfo, const FindersInfo* pFindersInfo,
+	FindOption* opt, int colourStyleID, ScintillaEditView* view2Process, std::vector<MatchPosition>* pMatches)
 {
 	int nbProcessed = 0;
 
@@ -3221,9 +3595,9 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 	bool isRegExp = pOptions->_searchType == FindRegex;
 	int flags = Searching::buildSearchFlags(pOptions) | SCFIND_REGEXP_SKIPCRLFASONE;
 
-	// Allow empty matches, but not immediately after previous match for replace all or find all.
-	// Other search types should ignore empty matches completely.
-	if (op == ProcessReplaceAll || op == ProcessFindAll)
+	// Allow empty matches, but not immediately after previous match, so Count and Mark All
+	// (like Replace All and Find All already do) don't silently skip zero-length matches.
+	if (op == ProcessReplaceAll || op == ProcessFindAll || op == ProcessCountAll || op == ProcessMarkAll)
 		flags |= SCFIND_REGEXP_EMPTYMATCH_NOTAFTERMATCH;
 
 
@@ -3237,7 +3611,6 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 	}
 
 	intptr_t targetStart = 0;
-	intptr_t targetEnd = 0;
 
 	//Initial range for searching
 	pEditView->execute(SCI_SETSEARCHFLAGS, flags);
@@ -3260,12 +3633,20 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 		if (targetStart == FIND_INVALID_REGULAR_EXPRESSION)
 			return FIND_INVALID_REGULAR_EXPRESSION;
 
-		targetEnd = pEditView->execute(SCI_GETTARGETEND);
+		intptr_t targetEnd = pEditView->execute(SCI_GETTARGETEND);
 
 		if (targetEnd > findReplaceInfo._endRange)
 		{
 			//we found a result but outside our range, therefore do not process it
 			break;
+		}
+
+		if (pMatches)
+		{
+			MatchPosition match;
+			match.start = targetStart;
+			match.end = targetEnd;
+			pMatches->push_back(match);
 		}
 
 		intptr_t foundTextLen = targetEnd - targetStart;
@@ -3296,19 +3677,22 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 				wchar_t lineBuf[SC_SEARCHRESULT_LINEBUFFERMAXLENGTH]{};
 
 				if (nbChar > SC_SEARCHRESULT_LINEBUFFERMAXLENGTH - 3)
+				{
 					lend = lstart + SC_SEARCHRESULT_LINEBUFFERMAXLENGTH - 4;
+					nbChar = SC_SEARCHRESULT_LINEBUFFERMAXLENGTH - 4;
+				}
 
 				intptr_t start_mark = targetStart - lstart;
 				intptr_t end_mark = targetEnd - lstart;
 
-				pEditView->getGenericText(lineBuf, SC_SEARCHRESULT_LINEBUFFERMAXLENGTH, lstart, lend, &start_mark, &end_mark);
+				pEditView->getGenericText(lineBuf, SC_SEARCHRESULT_LINEBUFFERMAXLENGTH, lstart, lend, &start_mark, &end_mark, &nbChar);
 
-				wstring line = lineBuf;
-				line += L"\r\n";
+				lineBuf[nbChar++] = '\r';
+				lineBuf[nbChar++] = '\n';
 
 				SearchResultMarkingLine srml;
 				srml._segmentPostions.push_back(std::pair<intptr_t, intptr_t>(start_mark, end_mark));
-				text2AddUtf8->append(_pFinder->foundLine(FoundInfo(targetStart, targetEnd, lineNumber + 1, pFileName), srml, line.c_str(), totalLineNumber));
+				text2AddUtf8->append(_pFinder->foundLine(FoundInfo(targetStart, targetEnd, lineNumber + 1, pFileName), srml, lineBuf, nbChar, totalLineNumber));
 
 				if (text2AddUtf8->length() > FINDTEMPSTRING_MAXSIZE)
 				{
@@ -3337,15 +3721,19 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 				wchar_t lineBuf[SC_SEARCHRESULT_LINEBUFFERMAXLENGTH]{};
 
 				if (nbChar > SC_SEARCHRESULT_LINEBUFFERMAXLENGTH - 3)
+				{
 					lend = lstart + SC_SEARCHRESULT_LINEBUFFERMAXLENGTH - 4;
+					nbChar = SC_SEARCHRESULT_LINEBUFFERMAXLENGTH - 4;
+				}
 
 				intptr_t start_mark = targetStart - lstart;
 				intptr_t end_mark = targetEnd - lstart;
 
-				pEditView->getGenericText(lineBuf, SC_SEARCHRESULT_LINEBUFFERMAXLENGTH, lstart, lend, &start_mark, &end_mark);
+				pEditView->getGenericText(lineBuf, SC_SEARCHRESULT_LINEBUFFERMAXLENGTH, lstart, lend, &start_mark, &end_mark, &nbChar);
 
-				wstring line = lineBuf;
-				line += L"\r\n";
+				lineBuf[nbChar++] = '\r';
+				lineBuf[nbChar++] = '\n';
+
 				SearchResultMarkingLine srml;
 				srml._segmentPostions.push_back(std::pair<intptr_t, intptr_t>(start_mark, end_mark));
 
@@ -3357,7 +3745,7 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 						pFindersInfo->_pDestFinder->addFileNameTitle(pFileName);
 						findAllFileNameAdded = true;
 					}
-					text2AddUtf8->append(pFindersInfo->_pDestFinder->foundLine(FoundInfo(targetStart, targetEnd, lineNumber + 1, pFileName), srml, line.c_str(), totalLineNumber));
+					text2AddUtf8->append(pFindersInfo->_pDestFinder->foundLine(FoundInfo(targetStart, targetEnd, lineNumber + 1, pFileName), srml, lineBuf, nbChar, totalLineNumber));
 
 					if (text2AddUtf8->length() > FINDTEMPSTRING_MAXSIZE)
 					{
@@ -3384,8 +3772,8 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 
 			case ProcessMarkAll:
 			{
-				// In theory, we can't have empty matches for a ProcessMarkAll, but because scintilla
-				// gets upset if we call INDICATORFILLRANGE with a length of 0, we protect against it here.
+				// Zero-length matches are possible (e.g. "^$"), but scintilla gets upset if we call
+				// INDICATORFILLRANGE with a length of 0, so we protect against it here.
 				// At least in version 2.27, after calling INDICATORFILLRANGE with length 0, further indicators
 				// on the same line would simply not be shown.  This may have been fixed in later version of Scintilla.
 				if (foundTextLen > 0)
@@ -3393,11 +3781,17 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 					pEditView->execute(SCI_SETINDICATORCURRENT, SCE_UNIVERSAL_FOUND_STYLE);
 					pEditView->execute(SCI_INDICATORFILLRANGE,  targetStart, foundTextLen);
 				}
+				else if (foundTextLen == 0 && opt->_searchType == FindRegex)
+				{
+					opt->_regexEmptyStringFound = true;
+				}
 
 				if (_env->_doMarkLine)
 				{
 					auto lineNumber = pEditView->execute(SCI_LINEFROMPOSITION, targetStart);
-					auto lineNumberEnd = pEditView->execute(SCI_LINEFROMPOSITION, targetEnd - 1);
+					// For a zero-length match, "targetEnd - 1" would be the line *before* targetStart
+					// (or even underflow at document start), so fall back to lineNumber in that case.
+					auto lineNumberEnd = (foundTextLen > 0) ? pEditView->execute(SCI_LINEFROMPOSITION, targetEnd - 1) : lineNumber;
 
 					for (auto i = lineNumber; i <= lineNumberEnd; ++i)
 					{
@@ -3407,6 +3801,7 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 							pEditView->execute(SCI_MARKERADD, i, MARK_BOOKMARK);
 					}
 				}
+
 				break;
 			}
 
@@ -3421,7 +3816,7 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 				break;
 			}
 
-			case ProcessMarkAll_2:
+			case ProcessHighLightAll:
 			{
 				// See comment by ProcessMarkAll
 				if (foundTextLen > 0)
@@ -3445,14 +3840,17 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 
 			case ProcessCountAll:
 			{
-				//Nothing to do
+				if (foundTextLen == 0 && opt->_searchType == FindRegex)
+					opt->_regexEmptyStringFound = true;
+
 				break;
 			}
 
 			default:
 			{
-				delete [] pTextFind;
-				delete [] pTextReplace;
+				delete[] pTextFind;
+				if (pTextReplace)
+					delete[] pTextReplace;
 				return nbProcessed;
 			}
 
@@ -3468,8 +3866,9 @@ int FindReplaceDlg::processRange(ProcessOperation op, FindReplaceInfo & findRepl
 		findReplaceInfo._endRange += replaceDelta;									//adjust end of range in case of replace
 	}
 
-	delete [] pTextFind;
-	delete [] pTextReplace;
+	delete[] pTextFind;
+	if (pTextReplace)
+		delete[] pTextReplace;
 
 	if (nbProcessed > 0)
 	{
@@ -3518,24 +3917,29 @@ void FindReplaceDlg::findAllIn(InWhat op)
 		_pFinder->init(_hInst, (*_ppEditView)->getHParent(), _ppEditView);
 		_pFinder->setVolatiled(false);
 
-		tTbData	data{};
-		_pFinder->create(&data);
+		DockedWidgetData data{};
+
+		// must have same context as main window, or it will glitch (show on other screen, ...)
+		const auto dpiContext = DPIManagerV2::setThreadDpiAwarenessContext(DPIManagerV2::getWindowDpiAwarenessContext(_hParent));
+		_pFinder->create(&data, { IDI_FIND_RESULT_ICON, IDR_FIND_RESULT_ICO_DM, IDR_FIND_RESULT_ICO2 });
+		DPIManagerV2::setThreadDpiAwarenessContext(dpiContext);
+
 		::SendMessage(_hParent, NPPM_MODELESSDIALOG, MODELESSDIALOGREMOVE, reinterpret_cast<LPARAM>(_pFinder->getHSelf()));
 		// define the default docking behaviour
 		data.uMask = DWS_DF_CONT_BOTTOM | DWS_ICONTAB | DWS_ADDINFO | DWS_USEOWNDARKMODE;
 
-		int icoID = IDI_FIND_RESULT_ICON;
-		if (NppDarkMode::isEnabled())
-			icoID = IDR_FIND_RESULT_ICO_DM;
-		else if (nppParam.getNppGUI()._toolBarStatus != TB_STANDARD)
-			icoID = IDR_FIND_RESULT_ICO2;
+		int icoID = _pFinder->getIconIDs().at(2);
+		if (nppParam.getNppGUI()._tbIconInfo._tbIconSet == TB_STANDARD)
+			icoID = _pFinder->getIconIDs().at(0);
+		else if (NppDarkMode::isEnabled())
+			icoID = _pFinder->getIconIDs().at(1);
 
 		const int iconSize = DPIManagerV2::scale(g_dockingContTabIconSize, _pFinder->getHSelf());
 		DPIManagerV2::loadIcon(_hInst, MAKEINTRESOURCE(icoID), iconSize, iconSize, &data.hIconTab, LR_LOADMAP3DCOLORS | LR_LOADTRANSPARENT);
 
 		data.pszAddInfo = _findAllResultStr;
 
-		data.pszModuleName = NPP_INTERNAL_FUCTION_STR;
+		data.pszModuleName = NPP_INTERNAL_FUNCTION_STR;
 
 		// the dlgDlg should be the index of funcItem where the current function pointer is
 		// in this case is DOCKABLE_DEMO_INDEX
@@ -3546,8 +3950,8 @@ void FindReplaceDlg::findAllIn(InWhat op)
 
 		if (!text.empty())
 		{
-			_findResTitle = text;
-			data.pszName = _findResTitle.c_str();
+			wcsncpy_s(_findResTitle, _countof(_findResTitle), text.c_str(), _TRUNCATE);
+			data.pszName = _findResTitle;
 		}
 
 		::SendMessage(_hParent, NPPM_DMMREGASDCKDLG, 0, reinterpret_cast<LPARAM>(&data));
@@ -3555,19 +3959,20 @@ void FindReplaceDlg::findAllIn(InWhat op)
 		_pFinder->_scintView.init(_hInst, _pFinder->getHSelf());
 
 		// Subclass the ScintillaEditView for the Finder (Scintilla doesn't notify all key presses)
-		originalFinderProc = reinterpret_cast<WNDPROC>(SetWindowLongPtr(_pFinder->_scintView.getHSelf(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(finderProc)));
+		::SetWindowSubclass(_pFinder->_scintView.getHSelf(), FindReplaceDlg::FinderProc, static_cast<UINT_PTR>(SubclassID::first), reinterpret_cast<DWORD_PTR>(_pFinder));
 
 		_pFinder->setFinderReadOnly(true);
 		_pFinder->_scintView.execute(SCI_SETCODEPAGE, SC_CP_UTF8);
-		_pFinder->_scintView.execute(SCI_USEPOPUP, FALSE);
-		_pFinder->_scintView.execute(SCI_SETUNDOCOLLECTION, false);	//dont store any undo information
+		_pFinder->_scintView.execute(SCI_USEPOPUP, SC_POPUP_NEVER);
+		_pFinder->_scintView.execute(SCI_SETMODEVENTMASK, MODEVENTMASK_OFF); // Turn off the modification event
+		_pFinder->_scintView.execute(SCI_SETUNDOCOLLECTION, false);	//don't store any undo information
 		_pFinder->_scintView.execute(SCI_SETCARETWIDTH, 1);
 		_pFinder->_scintView.showMargin(ScintillaEditView::_SC_MARGE_FOLDER, true);
 
 		_pFinder->_scintView.execute(SCI_SETUSETABS, true);
 		_pFinder->_scintView.execute(SCI_SETTABWIDTH, 4);
 
-		NppGUI& nppGUI = nppParam.getNppGUI();
+		const NppGUI& nppGUI = nppParam.getNppGUI();
 		_pFinder->_longLinesAreWrapped = nppGUI._finderLinesAreCurrentlyWrapped;
 		_pFinder->_scintView.wrap(_pFinder->_longLinesAreWrapped);
 		_pFinder->_scintView.setWrapMode(LINEWRAP_INDENT);
@@ -3640,7 +4045,7 @@ void FindReplaceDlg::findAllIn(InWhat op)
 	if (::SendMessage(_hParent, cmdid, static_cast<WPARAM>(limitSearchScopeToSelection ? 1 : 0), 0))
 	{
 		wstring text = _pFinder->getHitsString(_findAllResult);
-		wsprintf(_findAllResultStr, text.c_str());
+		wcscpy_s(_findAllResultStr, sizeof(_findAllResultStr) / sizeof(wchar_t), text.c_str());
 
 		if (_findAllResult)
 		{
@@ -3650,39 +4055,39 @@ void FindReplaceDlg::findAllIn(InWhat op)
 		{
 			// Show finder
 			_pFinder->display();
-			getFocus(); // no hits
+			grabFocus(); // no hits
 		}
 	}
 	else // error - search folder doesn't exist
 		::SendMessage(_hSelf, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(::GetDlgItem(_hSelf, IDD_FINDINFILES_DIR_COMBO)), TRUE);
 }
 
-Finder * FindReplaceDlg::createFinder()
+Finder* FindReplaceDlg::createFinder()
 {
 	NppParameters& nppParam = NppParameters::getInstance();
 
-	Finder *pFinder = new Finder();
+	Finder* pFinder = new Finder();
 	pFinder->init(_hInst, (*_ppEditView)->getHParent(), _ppEditView);
 
-	tTbData	data{};
+	DockedWidgetData	data{};
 	bool isRTL = _pFinder->_scintView.isTextDirectionRTL();
-	pFinder->create(&data, isRTL);
+	pFinder->create(&data, { IDI_FIND_RESULT_ICON, IDR_FIND_RESULT_ICO_DM, IDR_FIND_RESULT_ICO2 }, isRTL);
 	::SendMessage(_hParent, NPPM_MODELESSDIALOG, MODELESSDIALOGREMOVE, reinterpret_cast<WPARAM>(pFinder->getHSelf()));
 	// define the default docking behaviour
 	data.uMask = DWS_DF_CONT_BOTTOM | DWS_ICONTAB | DWS_ADDINFO | DWS_USEOWNDARKMODE;
 
-	int icoID = IDI_FIND_RESULT_ICON;
-	if (NppDarkMode::isEnabled())
-		icoID = IDR_FIND_RESULT_ICO_DM;
-	else if (nppParam.getNppGUI()._toolBarStatus != TB_STANDARD)
-		icoID = IDR_FIND_RESULT_ICO2;
+	int icoID = pFinder->getIconIDs().at(2);
+	if (nppParam.getNppGUI()._tbIconInfo._tbIconSet == TB_STANDARD)
+		icoID = pFinder->getIconIDs().at(0);
+	else if (NppDarkMode::isEnabled())
+		icoID = pFinder->getIconIDs().at(1);
 
 	const int iconSize = DPIManagerV2::scale(g_dockingContTabIconSize, _pFinder->getHSelf());
 	DPIManagerV2::loadIcon(_hInst, MAKEINTRESOURCE(icoID), iconSize, iconSize, &data.hIconTab, LR_LOADMAP3DCOLORS | LR_LOADTRANSPARENT);
 
 	data.pszAddInfo = _findAllResultStr;
 
-	data.pszModuleName = NPP_INTERNAL_FUCTION_STR;
+	data.pszModuleName = NPP_INTERNAL_FUNCTION_STR;
 
 	// the dlgDlg should be the index of funcItem where the current function pointer is
 	// in this case is DOCKABLE_DEMO_INDEX
@@ -3692,8 +4097,8 @@ Finder * FindReplaceDlg::createFinder()
 	wstring text = pNativeSpeaker->getLocalizedStrFromID("find-result-caption", L"");
 	if (!text.empty())
 	{
-		_findResTitle = text;
-		data.pszName = _findResTitle.c_str();
+		wcsncpy_s(_findResTitle, _countof(_findResTitle), text.c_str(), _TRUNCATE);
+		data.pszName = _findResTitle;
 	}
 
 	::SendMessage(_hParent, NPPM_DMMREGASDCKDLG, 0, reinterpret_cast<LPARAM>(&data));
@@ -3703,12 +4108,13 @@ Finder * FindReplaceDlg::createFinder()
 		pFinder->_scintView.changeTextDirection(true);
 
 	// Subclass the ScintillaEditView for the Finder (Scintilla doesn't notify all key presses)
-	originalFinderProc = reinterpret_cast<WNDPROC>(SetWindowLongPtr(pFinder->_scintView.getHSelf(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(finderProc)));
+	::SetWindowSubclass(pFinder->_scintView.getHSelf(), FindReplaceDlg::FinderProc, static_cast<UINT_PTR>(SubclassID::first), reinterpret_cast<DWORD_PTR>(pFinder));
 
 	pFinder->setFinderReadOnly(true);
 	pFinder->_scintView.execute(SCI_SETCODEPAGE, SC_CP_UTF8);
-	pFinder->_scintView.execute(SCI_USEPOPUP, FALSE);
-	pFinder->_scintView.execute(SCI_SETUNDOCOLLECTION, false);	//dont store any undo information
+	pFinder->_scintView.execute(SCI_USEPOPUP, SC_POPUP_NEVER);
+	pFinder->_scintView.execute(SCI_SETMODEVENTMASK, MODEVENTMASK_OFF); // Turn off the modification event
+	pFinder->_scintView.execute(SCI_SETUNDOCOLLECTION, false);	//don't store any undo information
 	pFinder->_scintView.execute(SCI_SETCARETWIDTH, 1);
 	pFinder->_scintView.showMargin(ScintillaEditView::_SC_MARGE_FOLDER, true);
 
@@ -3750,7 +4156,7 @@ Finder * FindReplaceDlg::createFinder()
 
 	// Show finder
 	pFinder->display();
-	pFinder->_scintView.getFocus();
+	pFinder->_scintView.grabFocus();
 
 	return pFinder;
 }
@@ -3821,14 +4227,18 @@ int FindReplaceDlg::regexBackwardMsgBox()
 	return msgboxID;
 }
 
-void FindReplaceDlg::setSearchText(wchar_t * txt2find)
+void FindReplaceDlg::setSearchText(const wchar_t * txt2find)
 {
 	HWND hCombo = ::GetDlgItem(_hSelf, IDFINDWHAT);
 	if (txt2find && txt2find[0])
 	{
 		// We got a valid search string
-		::SendMessage(hCombo, CB_SETCURSEL, static_cast<WPARAM>(-1), 0); // remove selection - to allow using down arrow to get to last searched word
-		::SetDlgItemText(_hSelf, IDFINDWHAT, txt2find);
+		HWND hEdit = GetWindow(hCombo, GW_CHILD);
+		if (hEdit)
+		{
+			::SendMessage(hEdit, EM_SETSEL, 0, static_cast<WPARAM>(-1)); // Select all text
+			::SendMessage(hEdit, EM_REPLACESEL, TRUE, (LPARAM)txt2find);
+		}
 	}
 	::SendMessage(hCombo, CB_SETEDITSEL, 0, MAKELPARAM(0, -1)); // select all text - fast edit
 }
@@ -3849,6 +4259,8 @@ void FindReplaceDlg::showFindDlgItem(int dlgItemID, bool isShow /* = true*/)
 	HWND h = ::GetDlgItem(_hSelf, dlgItemID);
 	if (!h) return;
 
+	const bool isLessModeOn = NppParameters::getInstance().getNppGUI()._findWindowLessMode;
+
 	::ShowWindow(h, isShow ? SW_SHOW : SW_HIDE);
 
 	// when hiding a control to make it user-inaccessible, it can still be manipulated via a keyboard accelerator!
@@ -3866,7 +4278,7 @@ void FindReplaceDlg::showFindDlgItem(int dlgItemID, bool isShow /* = true*/)
 
 	int enable = isShow ? TRUE : FALSE;
 
-	if (isShow)
+	if (isShow || isLessModeOn)
 	{
 		const auto iter = _controlEnableMap.find(dlgItemID);
 		if (iter == _controlEnableMap.end())
@@ -3888,28 +4300,34 @@ void FindReplaceDlg::enableReplaceFunc(bool isEnable)
 {
 	_currentStatus = isEnable ? REPLACE_DLG : FIND_DLG;
 
+	const bool isLessModeOff = !NppParameters::getInstance().getNppGUI()._findWindowLessMode;
+
 	enableFindInFilesControls(false, false);
 	enableMarkAllControls(false);
 	// replace controls
 	showFindDlgItem(ID_STATICTEXT_REPLACE, isEnable);
 	showFindDlgItem(IDREPLACE, isEnable);
+	showFindDlgItem(IDC_REPLACEANDSTOP, isEnable && isLessModeOff);
 	showFindDlgItem(IDREPLACEWITH, isEnable);
 	showFindDlgItem(IDD_FINDREPLACE_SWAP_BUTTON, isEnable);
 	showFindDlgItem(IDREPLACEALL, isEnable);
-	showFindDlgItem(IDC_REPLACE_OPENEDFILES, isEnable);
-	showFindDlgItem(IDC_REPLACEINSELECTION);
-	showFindDlgItem(IDC_IN_SELECTION_CHECK);
+	showFindDlgItem(IDC_REPLACE_OPENEDFILES, isEnable && isLessModeOff);
+	showFindDlgItem(IDC_CONFIRMREPLACEOPENDOCS, isEnable && isLessModeOff);
+	showFindDlgItem(IDC_REPLACEINSELECTION, isLessModeOff);
+	showFindDlgItem(IDC_IN_SELECTION_CHECK, isLessModeOff);
 	showFindDlgItem(IDC_2_BUTTONS_MODE);
 	bool is2ButtonMode = isCheckedOrNot(IDC_2_BUTTONS_MODE);
 	showFindDlgItem(IDOK, !is2ButtonMode);
 	showFindDlgItem(IDC_FINDPREV, is2ButtonMode);
 	showFindDlgItem(IDC_FINDNEXT, is2ButtonMode);
 
+	showFindDlgItem(IDC_HIGHLIGHT_MODE, true);
+	layoutFindWhatAndHighlight();
 
 	// find controls
-	showFindDlgItem(IDC_FINDALL_OPENEDFILES, !isEnable);
+	showFindDlgItem(IDC_FINDALL_OPENEDFILES, !isEnable && isLessModeOff);
 	showFindDlgItem(IDCCOUNTALL, !isEnable);
-	showFindDlgItem(IDC_FINDALL_CURRENTFILE, !isEnable);
+	showFindDlgItem(IDC_FINDALL_CURRENTFILE, !isEnable && isLessModeOff);
 
 	gotoCorrectTab();
 	calcAndSetCtrlsPos(_currentStatus);
@@ -3923,24 +4341,55 @@ void FindReplaceDlg::enableReplaceFunc(bool isEnable)
 	hideOrShowCtrl4reduceOrNormalMode(_currentStatus);
 }
 
+void FindReplaceDlg::layoutFindWhatAndHighlight()
+{
+	HWND hFind = ::GetDlgItem(_hSelf, IDFINDWHAT);
+	HWND hChk = ::GetDlgItem(_hSelf, IDC_HIGHLIGHT_MODE);
+	if (!hFind || !hChk)
+		return;
+
+	RECT rcFind{}, rcReplace{}, rcCheckbox{};
+	getMappedChildRect(hFind, rcFind);
+	getMappedChildRect(IDREPLACEWITH, rcReplace);
+	getMappedChildRect(hChk, rcCheckbox);
+
+	const int gap = _dpiManager.scale(8);
+	const int chkW = rcCheckbox.right - rcCheckbox.left;
+	const int chkH = rcCheckbox.bottom - rcCheckbox.top;
+	const bool isReplace = (_currentStatus == REPLACE_DLG);
+
+	const int chkLeft = isReplace ? (rcReplace.right - chkW) : (rcReplace.right + gap);
+	const int findRight = isReplace ? (chkLeft - gap) : rcReplace.right;
+
+	constexpr UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+
+	::SetWindowPos(hFind, nullptr, 0, 0, findRight - rcFind.left, rcFind.bottom - rcFind.top, SWP_NOMOVE | flags);
+	::SetWindowPos(hChk, nullptr, chkLeft, rcCheckbox.top, chkW, chkH, flags);
+}
+
 void FindReplaceDlg::enableMarkAllControls(bool isEnable)
 {
+	const bool isLessModeOff = !NppParameters::getInstance().getNppGUI()._findWindowLessMode;
+
 	showFindDlgItem(IDCMARKALL, isEnable);
-	showFindDlgItem(IDC_MARKLINE_CHECK, isEnable);
-	showFindDlgItem(IDC_PURGE_CHECK, isEnable);
+	showFindDlgItem(IDC_MARKLINE_CHECK, isEnable && isLessModeOff);
+	showFindDlgItem(IDC_PURGE_CHECK, isEnable && isLessModeOff);
 	showFindDlgItem(IDC_CLEAR_ALL, isEnable);
-	showFindDlgItem(IDC_IN_SELECTION_CHECK, isEnable);
-	showFindDlgItem(IDC_COPY_MARKED_TEXT, isEnable);
+	showFindDlgItem(IDC_IN_SELECTION_CHECK, isEnable && isLessModeOff);
+	showFindDlgItem(IDC_COPY_MARKED_TEXT, isEnable && isLessModeOff);
 }
 
 void FindReplaceDlg::enableFindInFilesControls(bool isEnable, bool projectPanels)
 {
+	const bool isLessModeOff = !NppParameters::getInstance().getNppGUI()._findWindowLessMode;
+
 	// Hide Items
-	showFindDlgItem(IDC_BACKWARDDIRECTION, !isEnable);
-	showFindDlgItem(IDWRAP, !isEnable);
+	showFindDlgItem(IDC_BACKWARDDIRECTION, !isEnable && isLessModeOff);
+	showFindDlgItem(IDWRAP, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_HIGHLIGHT_MODE, !isEnable);
 	showFindDlgItem(IDCCOUNTALL, !isEnable);
-	showFindDlgItem(IDC_FINDALL_OPENEDFILES, !isEnable);
-	showFindDlgItem(IDC_FINDALL_CURRENTFILE, !isEnable);
+	showFindDlgItem(IDC_FINDALL_OPENEDFILES, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_FINDALL_CURRENTFILE, !isEnable && isLessModeOff);
 
 	if (isEnable)
 	{
@@ -3958,17 +4407,19 @@ void FindReplaceDlg::enableFindInFilesControls(bool isEnable, bool projectPanels
 		showFindDlgItem(IDC_FINDNEXT, is2ButtonMode);
 	}
 
-	showFindDlgItem(IDC_MARKLINE_CHECK, !isEnable);
-	showFindDlgItem(IDC_PURGE_CHECK, !isEnable);
-	showFindDlgItem(IDC_IN_SELECTION_CHECK, !isEnable);
+	showFindDlgItem(IDC_MARKLINE_CHECK, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_PURGE_CHECK, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_IN_SELECTION_CHECK, !isEnable && isLessModeOff);
 	showFindDlgItem(IDC_CLEAR_ALL, !isEnable);
 	showFindDlgItem(IDCMARKALL, !isEnable);
-	showFindDlgItem(IDC_COPY_MARKED_TEXT, !isEnable);
+	showFindDlgItem(IDC_COPY_MARKED_TEXT, !isEnable && isLessModeOff);
 
 	showFindDlgItem(IDREPLACE, !isEnable);
-	showFindDlgItem(IDC_REPLACEINSELECTION, !isEnable);
-	showFindDlgItem(IDREPLACEALL, !isEnable);
-	showFindDlgItem(IDC_REPLACE_OPENEDFILES, !isEnable);
+	showFindDlgItem(IDC_REPLACEANDSTOP, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_REPLACEINSELECTION, !isEnable && isLessModeOff);
+	showFindDlgItem(IDREPLACEALL, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_REPLACE_OPENEDFILES, !isEnable && isLessModeOff);
+	showFindDlgItem(IDC_CONFIRMREPLACEOPENDOCS, !isEnable && isLessModeOff);
 
 	// Show Items
 	if (isEnable)
@@ -3979,18 +4430,19 @@ void FindReplaceDlg::enableFindInFilesControls(bool isEnable, bool projectPanels
 	}
 	showFindDlgItem(IDD_FINDINFILES_REPLACEINFILES, isEnable && (!projectPanels));
 	showFindDlgItem(IDD_FINDINFILES_REPLACEINPROJECTS, isEnable && projectPanels);
-	showFindDlgItem(IDD_FINDINFILES_FILTERS_STATIC, isEnable);
-	showFindDlgItem(IDD_FINDINFILES_FILTERS_COMBO, isEnable);
-	showFindDlgItem(IDD_FINDINFILES_DIR_STATIC, isEnable && (!projectPanels));
-	showFindDlgItem(IDD_FINDINFILES_DIR_COMBO, isEnable && (!projectPanels));
-	showFindDlgItem(IDD_FINDINFILES_BROWSE_BUTTON, isEnable && (!projectPanels));
+	showFindDlgItem(IDD_FINDINFILES_FILTERS_STATIC, isEnable && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_FILTERS_COMBO, isEnable && isLessModeOff);
+	showFindDlgItem(IDC_FIF_FILTER_TIP_STATIC, isEnable && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_DIR_STATIC, isEnable && (!projectPanels) && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_DIR_COMBO, isEnable && (!projectPanels) && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_BROWSE_BUTTON, isEnable && (!projectPanels) && isLessModeOff);
 	showFindDlgItem(IDD_FINDINFILES_FIND_BUTTON, isEnable);
-	showFindDlgItem(IDD_FINDINFILES_RECURSIVE_CHECK, isEnable && (!projectPanels));
-	showFindDlgItem(IDD_FINDINFILES_INHIDDENDIR_CHECK, isEnable && (!projectPanels));
-	showFindDlgItem(IDD_FINDINFILES_PROJECT1_CHECK, isEnable && projectPanels);
-	showFindDlgItem(IDD_FINDINFILES_PROJECT2_CHECK, isEnable && projectPanels);
-	showFindDlgItem(IDD_FINDINFILES_PROJECT3_CHECK, isEnable && projectPanels);
-	showFindDlgItem(IDD_FINDINFILES_FOLDERFOLLOWSDOC_CHECK, isEnable && (!projectPanels));
+	showFindDlgItem(IDD_FINDINFILES_RECURSIVE_CHECK, isEnable && (!projectPanels) && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_INHIDDENDIR_CHECK, isEnable && (!projectPanels) && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_PROJECT1_CHECK, isEnable && projectPanels && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_PROJECT2_CHECK, isEnable && projectPanels && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_PROJECT3_CHECK, isEnable && projectPanels && isLessModeOff);
+	showFindDlgItem(IDD_FINDINFILES_SETDIRFROMDOC_BUTTON, isEnable && (!projectPanels) && isLessModeOff);
 }
 
 void FindReplaceDlg::getPatterns(vector<wstring> & patternVect)
@@ -4063,7 +4515,7 @@ void FindReplaceDlg::saveInMacro(size_t cmd, int cmdType)
 	::SendMessage(_hParent, WM_FRSAVE_INT, IDC_FRCOMMAND_EXEC, cmd);
 }
 
-void FindReplaceDlg::setStatusbarMessage(const wstring & msg, FindStatus staus, wstring tooltipMsg)
+void FindReplaceDlg::setStatusbarMessage(const wstring & msg, FindStatus status, const wstring& tooltipMsg)
 {
 	if (_statusbarTooltipWnd)
 	{
@@ -4073,7 +4525,7 @@ void FindReplaceDlg::setStatusbarMessage(const wstring & msg, FindStatus staus, 
 
 	_statusbarTooltipMsg = tooltipMsg;
 
-	if (staus == FSNotFound)
+	if (status == FSNotFound)
 	{
 		if (!NppParameters::getInstance().getNppGUI()._muteSounds)
 			::MessageBeep(0xFFFFFFFF);
@@ -4086,7 +4538,7 @@ void FindReplaceDlg::setStatusbarMessage(const wstring & msg, FindStatus staus, 
 		flashInfo.dwFlags = FLASHW_ALL;
 		FlashWindowEx(&flashInfo);
 	}
-	else if (staus == FSTopReached || staus == FSEndReached)
+	else if (status == FSTopReached || status == FSEndReached)
 	{
 		if (!isVisible())
 		{
@@ -4102,8 +4554,17 @@ void FindReplaceDlg::setStatusbarMessage(const wstring & msg, FindStatus staus, 
 
 	if (isVisible())
 	{
-		_statusbarFindStatus = staus;
-		_statusBar.setOwnerDrawText(msg.c_str());
+		_statusbarFindStatus = status;
+		if ((msg.length() > 0) && (msg.at(0) != L' '))
+		{
+			// fix visual glitch (text is visible, but positioned too far to the left)
+			wstring msgSpaceIndented = L' ' + msg;
+			_statusBar.setOwnerDrawText(msgSpaceIndented.c_str());
+		}
+		else
+		{
+			_statusBar.setOwnerDrawText(msg.c_str());
+		}
 	}
 }
 
@@ -4119,7 +4580,42 @@ void FindReplaceDlg::setStatusbarMessageWithRegExprErr(ScintillaEditView* pEditV
 	std::wstring result = pNativeSpeaker->getLocalizedStrFromID("find-status-invalid-re", L"Find: Invalid Regular Expression");
 	string s = msg;
 	
-	setStatusbarMessage(result, FSNotFound, s2ws(s));
+	setStatusbarMessage(result, FSNotFound, string2wstring(s, CP_UTF8));
+}
+
+void FindReplaceDlg::setStatusMessageNotFound(const std::wstring& textNotFound, const std::wstring& tooltipMsg)
+{
+	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+	wstring warningMsg = pNativeSpeaker->getLocalizedStrFromID("find-status-cannot-find", L"Find: Can't find the text \"$STR_REPLACE$\"");
+	wstring newTxt2find = stringReplace(textNotFound, L"&", L"&&");
+
+	if (newTxt2find.length() > 32) // truncate the search string to display, if the search string is too long
+	{
+		newTxt2find.erase(28);
+		newTxt2find += L"...";
+	}
+
+	warningMsg = stringReplace(warningMsg, L"$STR_REPLACE$", newTxt2find);
+
+	warningMsg += L" ";
+	warningMsg += getScopeInfoForStatusBar(&_options);
+
+	setStatusbarMessage(warningMsg, FSNotFound, tooltipMsg);
+}
+
+void FindReplaceDlg::setStatusMessageWithInvisibleCharsWarning()
+{
+	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
+	std::wstring findWhatWarning = pNativeSpeaker->getLocalizedStrFromID("find-status-invisible-chars-findWhat", L"Invisible characters in pasted \"Find what\" or \"Replace with\" content");
+	std::wstring findWhatWarningTip = pNativeSpeaker->getLocalizedStrFromID("find-status-invisible-chars-findWhat-tip", L"Warning: Invisible characters in search (or replace) field.\nThe text pasted into this field includes invisible (maybe line-ending) characters. If you proceed without deleting them, they will be included in the search (or replace) text.");
+
+	setStatusbarMessage(findWhatWarning, FSWarning, findWhatWarningTip);
+}
+
+void FindReplaceDlg::removeStatusMessageWithInvisibleCharsWarning()
+{
+	if (_statusbarFindStatus == FSWarning)
+		setStatusbarMessage(L"", FSMessage, L"");
 }
 
 wstring FindReplaceDlg::getScopeInfoForStatusBar(FindOption const *pFindOpt) const
@@ -4150,8 +4646,7 @@ wstring FindReplaceDlg::getScopeInfoForStatusBar(FindOption const *pFindOpt) con
 
 void FindReplaceDlg::execSavedCommand(int cmd, uptr_t intValue, const wstring& stringValue)
 {
-	try
-	{
+	try {
 		switch (cmd)
 		{
 			case IDC_FRCOMMAND_INIT:
@@ -4472,12 +4967,13 @@ void FindReplaceDlg::setFindInFilesDirFilter(const wchar_t *dir, const wchar_t *
 {
 	if (dir)
 	{
-		_options._directory = dir;
+		_env->_directory = dir;
 		::SetDlgItemText(_hSelf, IDD_FINDINFILES_DIR_COMBO, dir);
 	}
+
 	if (filters)
 	{
-		_options._filters = filters;
+		_env->_filters = filters;
 		::SetDlgItemText(_hSelf, IDD_FINDINFILES_FILTERS_COMBO, filters);
 	}
 }
@@ -4502,7 +4998,7 @@ void FindReplaceDlg::enableProjectCheckmarks()
 				if (s & MF_CHECKED)
 				{
 					enableFindDlgItem (idd [i], true);
-					if (BST_CHECKED == ::SendDlgItemMessage(_hSelf, idd [i], BM_GETCHECK, 0, 0))
+					if (isCheckedOrNot(idd [i]))
 						enable = true;
 				}
 				else
@@ -4572,16 +5068,7 @@ void FindReplaceDlg::initOptionsFromDlg()
 void FindInFinderDlg::doDialog(Finder *launcher, bool isRTL)
 {
 	_pFinder2Search = launcher;
-	if (isRTL)
-	{
-		DLGTEMPLATE *pMyDlgTemplate = NULL;
-		HGLOBAL hMyDlgTemplate = makeRTLResource(IDD_FINDINFINDER_DLG, &pMyDlgTemplate);
-		::DialogBoxIndirectParam(_hInst, pMyDlgTemplate, _hParent, dlgProc, reinterpret_cast<LPARAM>(this));
-		::GlobalFree(hMyDlgTemplate);
-	}
-	else
-		::DialogBoxParam(_hInst, MAKEINTRESOURCE(IDD_FINDINFINDER_DLG), _hParent, dlgProc, reinterpret_cast<LPARAM>(this));
-
+	StaticDialog::myCreateDialogBoxIndirectParam(IDD_FINDINFINDER_DLG, isRTL);
 }
 
 void FindReplaceDlg::doDialog(DIALOG_TYPE whichType, bool isRTL, bool toShow)
@@ -4589,7 +5076,9 @@ void FindReplaceDlg::doDialog(DIALOG_TYPE whichType, bool isRTL, bool toShow)
 	if (!isCreated())
 	{
 		_isRTL = isRTL;
+		//const auto dpiContext = DPIManagerV2::setThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 		create(IDD_FIND_REPLACE_DLG, isRTL, true, toShow);
+		//DPIManagerV2::setThreadDpiAwarenessContext(dpiContext);
 
 		::EnableMenuItem(::GetMenu(_hParent), IDM_SEARCH_FINDNEXT, MF_BYCOMMAND | MF_ENABLED);
 		::EnableMenuItem(::GetMenu(_hParent), IDM_SEARCH_FINDPREV, MF_BYCOMMAND | MF_ENABLED);
@@ -4605,131 +5094,422 @@ void FindReplaceDlg::doDialog(DIALOG_TYPE whichType, bool isRTL, bool toShow)
 		enableReplaceFunc(whichType == REPLACE_DLG);
 
 	::SetFocus(toShow ? ::GetDlgItem(_hSelf, IDFINDWHAT) : (*_ppEditView)->getHSelf());
-	display(toShow, true);
+	StaticDialog::displayEnhanced(toShow);
+
+	updateMatchHighlighting(); // shown, or another tab
 }
 
-LRESULT FAR PASCAL FindReplaceDlg::finderProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+// "Highlight all matches while the dialog is open" (Preferences > Highlighting): while the dialog is shown on
+// the Find or Replace tab, all the matches of "Find what" are highlighted, with the options of the dialog.
+// Like Smart Highlighting, only the visible lines and one screen below are searched: the highlighting follows
+// the view when it scrolls, so its cost does not depend on the document size.
+void FindReplaceDlg::updateMatchHighlighting()
 {
-	if (message == WM_KEYDOWN && (wParam == VK_DELETE || wParam == VK_RETURN || wParam == VK_ESCAPE))
+	clearMatchHighlighting();
+
+	const FindHistory& findHistory = NppParameters::getInstance().getFindHistory();
+	if (!findHistory._findDlgHighlightMatches || !isVisible())
+		return;
+
+	if (_currentStatus != FIND_DLG && _currentStatus != REPLACE_DLG)
+		return;
+
+	ScintillaEditView* pEditView = *_ppEditView;
+	if (!pEditView->getCurrentBuffer()->allowSmartHilite()) // large file restriction
+		return;
+
+	wstring str2Search = getTextFromCombo(::GetDlgItem(_hSelf, IDFINDWHAT));
+	if (str2Search.empty())
+		return;
+
+	FindOption options = *_env;
+	options._str2Search = str2Search;
+	options._isInSelection = false;
+	options._incrementalType = NotIncremental;
+
+	const intptr_t firstVisibleLine = pEditView->execute(SCI_GETFIRSTVISIBLELINE);
+	const intptr_t nbLinesOnScreen = pEditView->execute(SCI_LINESONSCREEN);
+	const intptr_t firstLine = pEditView->execute(SCI_DOCLINEFROMVISIBLE, firstVisibleLine);
+	const intptr_t lastLine = pEditView->execute(SCI_DOCLINEFROMVISIBLE, firstVisibleLine + 2 * nbLinesOnScreen + 1);
+	const intptr_t endPos = pEditView->execute(SCI_POSITIONFROMLINE, lastLine + 1);
+
+	FindReplaceInfo frInfo;
+	frInfo._txt2find = options._str2Search.c_str();
+	frInfo._startRange = pEditView->execute(SCI_POSITIONFROMLINE, firstLine);
+	frInfo._endRange = (endPos < 0) ? static_cast<intptr_t>(pEditView->getCurrentDocLen()) : endPos;
+
+	// keep the target of the other search functions, like SmartHighlighter does
+	const auto originalStartPos = pEditView->execute(SCI_GETTARGETSTART);
+	const auto originalEndPos = pEditView->execute(SCI_GETTARGETEND);
+	processRange(ProcessMarkAllExt, frInfo, nullptr, &options, FINDDLG_HIGHLIGHT_INDIC, pEditView);
+	pEditView->execute(SCI_SETTARGETRANGE, originalStartPos, originalEndPos);
+
+	_pMatchHighlightView = pEditView;
+}
+
+// While typing in "Find what" or after an edit: updateMatchHighlighting() a moment after the last change
+void FindReplaceDlg::updateMatchHighlightingLater() const
+{
+	constexpr UINT updateDelay = 250; // ms
+	::SetTimer(_hSelf, IDT_FINDDLG_HIGHLIGHT_TIMER, updateDelay, nullptr);
+}
+
+void FindReplaceDlg::clearMatchHighlighting()
+{
+	::KillTimer(_hSelf, IDT_FINDDLG_HIGHLIGHT_TIMER);
+
+	// the current view, and the view highlighted last time if the other view has become the current one
+	(*_ppEditView)->clearIndicator(FINDDLG_HIGHLIGHT_INDIC);
+
+	if (_pMatchHighlightView && _pMatchHighlightView != *_ppEditView)
+		_pMatchHighlightView->clearIndicator(FINDDLG_HIGHLIGHT_INDIC);
+
+	_pMatchHighlightView = nullptr;
+}
+
+LRESULT CALLBACK FindReplaceDlg::FinderProc(
+	HWND hWnd,
+	UINT uMsg,
+	WPARAM wParam,
+	LPARAM lParam,
+	UINT_PTR uIdSubclass,
+	DWORD_PTR dwRefData
+)
+{
+	auto* pFinder = reinterpret_cast<Finder*>(dwRefData);
+
+	switch (uMsg)
 	{
-		ScintillaEditView *pScint = (ScintillaEditView *)(::GetWindowLongPtr(hwnd, GWLP_USERDATA));
-		Finder *pFinder = (Finder *)(::GetWindowLongPtr(pScint->getHParent(), GWLP_USERDATA));
-		if (wParam == VK_RETURN)
+		case WM_NCDESTROY:
 		{
-			std::pair<intptr_t, intptr_t> newPos = pFinder->gotoFoundLine();
-
-			auto currentPos = pFinder->_scintView.execute(SCI_GETCURRENTPOS);
-			intptr_t lno = pFinder->_scintView.execute(SCI_LINEFROMPOSITION, currentPos);
-			intptr_t lineStartAbsPos = pFinder->_scintView.execute(SCI_POSITIONFROMLINE, lno);
-			intptr_t lineEndAbsPos = pFinder->_scintView.execute(SCI_GETLINEENDPOSITION, lno);
-
-			intptr_t begin = newPos.first + lineStartAbsPos;
-			intptr_t end = newPos.second + lineStartAbsPos;
-
-			if (end > lineEndAbsPos)
-				end = lineEndAbsPos;
-
-			pFinder->_scintView.execute(SCI_SETSEL, begin, end);
-			pFinder->_scintView.execute(SCI_SCROLLRANGE, begin, end);
+			::RemoveWindowSubclass(hWnd, FindReplaceDlg::FinderProc, uIdSubclass);
+			break;
 		}
-		else if (wParam == VK_ESCAPE)
-			pFinder->display(false);
-		else // VK_DELETE
-			pFinder->deleteResult();
-		return 0;
-	}
-	else
-		// Call default (original) window procedure
-		return CallWindowProc(originalFinderProc, hwnd, message, wParam, lParam);
-}
 
-LRESULT FAR PASCAL FindReplaceDlg::comboEditProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
-{
-	HWND hwndCombo = reinterpret_cast<HWND>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
-
-	bool isDropped = ::SendMessage(hwndCombo, CB_GETDROPPEDSTATE, 0, 0) != 0;
-
-	static wchar_t draftString[FINDREPLACE_MAXLENGTH]{};
-
-	if (isDropped && (message == WM_KEYDOWN) && (wParam == VK_DELETE))
-	{
-		auto curSel = ::SendMessage(hwndCombo, CB_GETCURSEL, 0, 0);
-		if (curSel != CB_ERR)
+		case WM_KEYDOWN:
 		{
-			auto itemsRemaining = ::SendMessage(hwndCombo, CB_DELETESTRING, curSel, 0);
-			// if we close the dropdown and reopen it, it will be correctly-sized for remaining items
-			::SendMessage(hwndCombo, CB_SHOWDROPDOWN, FALSE, 0);
-			if (itemsRemaining > 0)
+			switch (wParam)
 			{
-				if (itemsRemaining == curSel)
+				case VK_RETURN:
 				{
-					--curSel;
-				}
-				::SendMessage(hwndCombo, CB_SETCURSEL, curSel, 0);
-				::SendMessage(hwndCombo, CB_SHOWDROPDOWN, TRUE, 0);
-			}
-			return 0;
-		}
-	}
-	else if (message == WM_CHAR && wParam == 0x7F) // ASCII "DEL" (Ctrl+Backspace)
-	{
-		delLeftWordInEdit(hwnd);
-		return 0;
-	}
-	else if (message == WM_SETFOCUS)
-	{
-		draftString[0] = '\0';
-	}
-	else if ((message == WM_KEYDOWN) && (wParam == VK_DOWN) && (::SendMessage(hwndCombo, CB_GETCURSEL, 0, 0) == CB_ERR))
-	{
-		// down key on unselected combobox item -> store current edit text as draft
-		::SendMessage(hwndCombo, WM_GETTEXT, FINDREPLACE_MAXLENGTH - 1, reinterpret_cast<LPARAM>(draftString));
-	}
-	else if ((message == WM_KEYDOWN) && (wParam == VK_UP) && (::SendMessage(hwndCombo, CB_GETCURSEL, 0, 0) == CB_ERR))
-	{
-		// up key on unselected combobox item -> no change but select current edit text
-		::SendMessage(hwndCombo, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
-		return 0;
-	}
-	else if ((message == WM_KEYDOWN) && (wParam == VK_UP) && (::SendMessage(hwndCombo, CB_GETCURSEL, 0, 0) == 0) && std::wcslen(draftString) > 0)
-	{
-		// up key on top selected combobox item -> restore draft to edit text
-		::SendMessage(hwndCombo, CB_SETCURSEL, WPARAM(-1), 0);
-		::SendMessage(hwndCombo, WM_SETTEXT, FINDREPLACE_MAXLENGTH - 1, reinterpret_cast<LPARAM>(draftString));
-		::SendMessage(hwndCombo, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
-		return 0;
+					std::pair<intptr_t, intptr_t> newPos = pFinder->gotoFoundLine();
 
+					auto currentPos = pFinder->_scintView.execute(SCI_GETCURRENTPOS);
+					intptr_t lno = pFinder->_scintView.execute(SCI_LINEFROMPOSITION, currentPos);
+					intptr_t lineStartAbsPos = pFinder->_scintView.execute(SCI_POSITIONFROMLINE, lno);
+					intptr_t lineEndAbsPos = pFinder->_scintView.execute(SCI_GETLINEENDPOSITION, lno);
+
+					intptr_t begin = newPos.first + lineStartAbsPos;
+					intptr_t end = newPos.second + lineStartAbsPos;
+
+					if (end > lineEndAbsPos)
+						end = lineEndAbsPos;
+
+					pFinder->_scintView.execute(SCI_SETSEL, begin, end);
+					pFinder->_scintView.execute(SCI_SCROLLRANGE, begin, end);
+
+					return 0;
+				}
+
+				case VK_ESCAPE:
+				{
+					pFinder->display(false);
+					return 0;
+				}
+
+				case VK_DELETE:
+				{
+					pFinder->deleteResult();
+					return 0;
+				}
+
+				default:
+					break;
+			}
+			break;
+		}
+
+		default:
+			break;
 	}
-	return CallWindowProc(originalComboEditProc, hwnd, message, wParam, lParam);
+	return ::DefSubclassProc(hWnd, uMsg, wParam, lParam);
+}
+
+static bool isUnexpectedInvisible(wchar_t ch)
+{
+	if (ch <= 0x001F) // includ EOL
+	{
+		return (ch != L'\t'); // Tab is not considered as unexpected "invisible" characters 
+	}
+
+	switch (ch)
+	{
+	case 0x007F: // Delete
+
+	case 0x00A0: // NBSP
+	case 0x00AD: // SHY
+	case 0x061C: // ALM
+	case 0x070F: // SAM
+	case 0x1680: // OSPM
+	case 0x180E: // MVS
+	case 0x2000: case 0x2001: case 0x2002: case 0x2003: // Quads/Spaces
+	case 0x2004: case 0x2005: case 0x2006: case 0x2007: // Spaces
+	case 0x2008: case 0x2009: case 0x200A:             // Spaces
+	case 0x200B: // ZWSP
+	case 0x200C: // ZWNJ
+	case 0x200D: // ZWJ
+	case 0x200E: // LRM
+	case 0x200F: // RLM
+	case 0x202A: case 0x202B: case 0x202C: case 0x202D: case 0x202E: // Embed/Override
+	case 0x202F: // NNBSP
+	case 0x205F: // MMSP
+	case 0x2060: // WJ
+	case 0x2061: case 0x2062: case 0x2063: case 0x2064: // Invisible Math
+	case 0x2066: case 0x2067: case 0x2068: case 0x2069: // Isolates
+	case 0x206A: case 0x206B: case 0x206C: case 0x206D: // Shaping/Swapping
+	case 0x206E: case 0x206F: // Digit shapes
+	case 0x2028: // Line separator
+	case 0x2029: // Paragraph separator
+	case 0x3000: // IDSP
+	case 0xFFF9: case 0xFFFA: case 0xFFFB: // Interlinear annotation
+		return true;
+
+	default:
+		return false;
+	}
+}
+
+static bool containsInvisibleChar(const std::wstring& text)
+{
+	for (wchar_t ch : text)
+	{
+		if (isUnexpectedInvisible(ch)) return true;
+	}
+	return false;
+}
+
+LRESULT CALLBACK FindReplaceDlg::ComboEditProc(
+	HWND hWnd,
+	UINT uMsg,
+	WPARAM wParam,
+	LPARAM lParam,
+	UINT_PTR uIdSubclass,
+	DWORD_PTR dwRefData
+)
+{
+	auto* hwndCombo = reinterpret_cast<HWND>(dwRefData);
+
+	static constexpr size_t strSize = FINDREPLACE_MAXLENGTH;
+	static auto draftString = []() -> std::unique_ptr<wchar_t[]>
+	{
+		auto ptr = std::make_unique<wchar_t[]>(strSize);
+		std::fill_n(ptr.get(), strSize, L'\0');
+		return ptr;
+	}();
+
+	switch (uMsg)
+	{
+		case WM_NCDESTROY:
+		{
+			::RemoveWindowSubclass(hWnd, FindReplaceDlg::ComboEditProc, uIdSubclass);
+			draftString.reset(nullptr);
+			break;
+		}
+
+		case WM_KEYDOWN:
+		{
+			if (wParam != VK_DELETE && wParam != VK_DOWN && wParam != VK_UP)
+			{
+				break;
+			}
+
+			auto curSel = ::SendMessage(hwndCombo, CB_GETCURSEL, 0, 0);
+			switch (wParam)
+			{
+				case VK_DELETE:
+				{
+					if (::SendMessage(hwndCombo, CB_GETDROPPEDSTATE, 0, 0) == FALSE) // isNotDropped
+					{
+						break;
+					}
+
+					if (curSel == CB_ERR)
+					{
+						break;
+					}
+
+					const auto itemsRemaining = ::SendMessage(hwndCombo, CB_DELETESTRING, curSel, 0);
+					// if we close the dropdown and reopen it, it will be correctly-sized for remaining items
+					::SendMessage(hwndCombo, CB_SHOWDROPDOWN, FALSE, 0);
+					if (itemsRemaining > 0)
+					{
+						if (itemsRemaining == curSel)
+						{
+							--curSel;
+						}
+						::SendMessage(hwndCombo, CB_SETCURSEL, curSel, 0);
+						::SendMessage(hwndCombo, CB_SHOWDROPDOWN, TRUE, 0);
+					}
+					return 0;
+				}
+
+				case VK_DOWN:
+				{
+					if (curSel == CB_ERR)
+					{
+						// down key on unselected combobox item -> store current edit text as draft
+						::SendMessage(hwndCombo, WM_GETTEXT, WPARAM{ strSize }, reinterpret_cast<LPARAM>(draftString.get()));
+					}
+					break;
+				}
+
+				case VK_UP:
+				{
+					if (curSel == CB_ERR)
+					{
+						// up key on unselected combobox item -> no change but select current edit text
+						::SendMessage(hwndCombo, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
+						return 0;
+					}
+
+					if ((curSel == 0) && std::wcslen(draftString.get()) > 0)
+					{
+						// up key on top selected combobox item -> restore draft to edit text
+						::SendMessage(hwndCombo, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
+						::SendMessage(hwndCombo, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(draftString.get()));
+						::SendMessage(hwndCombo, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
+						return 0;
+					}
+					break;
+				}
+
+				default:
+					break;
+			}
+			break;
+		}
+
+		case WM_CHAR:
+		{
+			if (wParam == 0x7F) // ASCII DEL (Ctrl+Backspace)
+			{
+				delLeftWordInEdit(hWnd);
+				return 0;
+			}
+			break;
+		}
+
+		case WM_SETFOCUS:
+		{
+			draftString[0] = L'\0';
+			break;
+		}
+
+		case WM_PASTE:
+		{
+			// needed to allow CR (i.e., multiline) into combobox text;
+			// (the default functionality terminates the paste at the first CR character)
+
+			HWND hParent = ::GetParent(hwndCombo);
+			HWND hFindWhatCombo = ::GetDlgItem(hParent, IDFINDWHAT);
+			HWND hReplaceWithCombo = ::GetDlgItem(hParent, IDREPLACEWITH);
+			if ((hwndCombo == hFindWhatCombo) || (hwndCombo == hReplaceWithCombo))
+			{
+				const auto cfColumnSelect = static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"MSDEVColumnSelect"));
+				if (::IsClipboardFormatAvailable(cfColumnSelect) == FALSE)
+				{
+					const auto clipboardText = std::wstring{ strFromClipboard() };
+					if (!clipboardText.empty())
+					{
+						::SendMessage(hWnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(clipboardText.c_str()));
+
+						bool clipboardTextContainInvisibleChars = containsInvisibleChar(clipboardText);
+						if (clipboardTextContainInvisibleChars)
+						{
+							::SendMessage(hParent, NPPM_INTERNAL_INVISIBLECHARSINFINDWHAT, 0, 0);
+						}
+					}
+				}
+				return 0;
+			}
+			break;
+		}
+
+		default:
+			break;
+	}
+	return ::DefSubclassProc(hWnd, uMsg, wParam, lParam);
 }
 
 void FindReplaceDlg::hideOrShowCtrl4reduceOrNormalMode(DIALOG_TYPE dlgT)
 {
-	bool isLessModeOn = NppParameters::getInstance().getNppGUI()._findWindowLessMode;
-	if (dlgT == FIND_DLG)
+	const bool hide = NppParameters::getInstance().getNppGUI()._findWindowLessMode;
+	const int showCtrl = hide ? SW_HIDE : SW_SHOW;
+	const int enableCtrl = hide ? FALSE : TRUE;
+
+	auto showCtrls = [&](const auto& ctrlsID)
 	{
-		for (int id : _reduce2hide_find)
-			::ShowWindow(::GetDlgItem(_hSelf, id), isLessModeOn ? SW_HIDE : SW_SHOW);
-	}
-	else if (dlgT == REPLACE_DLG)
+		for (int id : ctrlsID)
+		{
+			HWND hCtrl = ::GetDlgItem(_hSelf, id);
+			::ShowWindow(hCtrl, showCtrl);
+		}
+	};
+
+	auto showEnableCtrls = [&](const auto& ctrlsID)
 	{
-		for (int id : _reduce2hide_findReplace)
-			::ShowWindow(::GetDlgItem(_hSelf, id), isLessModeOn ? SW_HIDE : SW_SHOW);
-	}
-	else if (dlgT == FINDINFILES_DLG)
+		for (int id : ctrlsID)
+		{
+			HWND hCtrl = ::GetDlgItem(_hSelf, id);
+			::ShowWindow(hCtrl, showCtrl);
+			::EnableWindow(hCtrl, enableCtrl);
+		}
+	};
+
+	showEnableCtrls(_reduce2hide_match);
+	showEnableCtrls(_reduce2hide_mode);
+	showEnableCtrls(_reduce2hide_transparency);
+
+	const bool isRegex = isCheckedOrNot(IDREGEXP);
+	const bool isBackwardAllowed = (!isRegex || NppParameters::getInstance().regexBackward4PowerUser()) && !hide;
+
+	enableFindDlgItem(IDREDOTMATCHNL, isRegex && !hide);
+	enableFindDlgItem(IDWHOLEWORD, !isRegex && !hide);
+
+	switch (dlgT)
 	{
-		for (int id : _reduce2hide_fif)
-			::ShowWindow(::GetDlgItem(_hSelf, id), isLessModeOn ? SW_HIDE : SW_SHOW);
-	}
-	else if (dlgT == FINDINPROJECTS_DLG)
-	{
-		for (int id : _reduce2hide_fip)
-			::ShowWindow(::GetDlgItem(_hSelf, id), isLessModeOn ? SW_HIDE : SW_SHOW);
-	}
-	else // MARK_DLG
-	{
-		for (int id : _reduce2hide_mark)
-			::ShowWindow(::GetDlgItem(_hSelf, id), isLessModeOn ? SW_HIDE : SW_SHOW);
+		case FIND_DLG:
+		{
+			showCtrls(_reduce2hide_find);
+			enableFindDlgItem(IDC_BACKWARDDIRECTION, isBackwardAllowed);
+			break;
+		}
+
+		case REPLACE_DLG:
+		{
+			showCtrls(_reduce2hide_findReplace);
+			enableFindDlgItem(IDC_BACKWARDDIRECTION, isBackwardAllowed);
+			break;
+		}
+
+		case FINDINFILES_DLG:
+		{
+			showCtrls(_reduce2hide_fif);
+			break;
+		}
+
+		case FINDINPROJECTS_DLG:
+		{
+			showCtrls(_reduce2hide_fip);
+			break;
+		}
+
+		case MARK_DLG:
+		{
+			showCtrls(_reduce2hide_mark);
+			enableFindDlgItem(IDC_BACKWARDDIRECTION, isBackwardAllowed);
+			break;
+		}
 	}
 }
 
@@ -4737,14 +5517,16 @@ void FindReplaceDlg::calcAndSetCtrlsPos(DIALOG_TYPE dlgT, bool fromColBtn)
 {
 	const bool isNotLessMode = !NppParameters::getInstance().getNppGUI()._findWindowLessMode;
 
+	RECT rcBtn1stPos{};
 	RECT rcBtn2ndPos{};
 	RECT rcBtn3rdPos{};
 
+	getMappedChildRect(IDOK, rcBtn1stPos);
 	getMappedChildRect(IDREPLACE, rcBtn2ndPos);
 	getMappedChildRect(IDREPLACEALL, rcBtn3rdPos);
 	
 	const LONG btnGap = rcBtn3rdPos.top - rcBtn2ndPos.bottom;
-	constexpr UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
+	static constexpr UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
 
 	if (isNotLessMode)
 	{
@@ -4753,14 +5535,13 @@ void FindReplaceDlg::calcAndSetCtrlsPos(DIALOG_TYPE dlgT, bool fromColBtn)
 
 		LONG yFrame = -btnGapOneHalf;
 		LONG hFrame = btnGapDbl;
-		int ySelCheck = rcBtn3rdPos.top;
-		RECT rcToUse{};
+		RECT closeNewRc{};
 
 		switch (dlgT)
 		{
 			case FIND_DLG:
 			{
-				getMappedChildRect(IDC_FINDALL_OPENEDFILES, rcToUse);
+				getMappedChildRect(IDC_FINDALL_OPENEDFILES, closeNewRc);
 
 				RECT rcBtn3rdPosLarge{};
 				getMappedChildRect(IDC_FINDALL_CURRENTFILE, rcBtn3rdPosLarge);
@@ -4771,7 +5552,7 @@ void FindReplaceDlg::calcAndSetCtrlsPos(DIALOG_TYPE dlgT, bool fromColBtn)
 
 			case REPLACE_DLG:
 			{
-				getMappedChildRect(IDC_REPLACE_OPENEDFILES, rcToUse);
+				getMappedChildRect(IDC_REPLACE_OPENEDFILES, closeNewRc);
 
 				yFrame += rcBtn3rdPos.top;
 				hFrame += (rcBtn3rdPos.bottom - rcBtn3rdPos.top);
@@ -4781,36 +5562,41 @@ void FindReplaceDlg::calcAndSetCtrlsPos(DIALOG_TYPE dlgT, bool fromColBtn)
 			case FINDINFILES_DLG:
 			case FINDINPROJECTS_DLG:
 			{
-				rcToUse = rcBtn2ndPos;
+				closeNewRc = rcBtn2ndPos;
 				break;
 			}
 
 			case MARK_DLG:
 			{
-
-				RECT rcBtn1stPos{};
-				getMappedChildRect(IDOK, rcBtn1stPos);
-				yFrame += rcBtn1stPos.top;
+				yFrame += rcBtn2ndPos.top;
 				hFrame += (rcBtn2ndPos.bottom - rcBtn1stPos.top);
-				ySelCheck = rcBtn2ndPos.top;
 
-				rcToUse = rcBtn3rdPos;
+				RECT rcCopyMarkedBtn{};
+				getMappedChildRect(IDC_COPY_MARKED_TEXT, rcCopyMarkedBtn);
+				closeNewRc = rcCopyMarkedBtn;
 				break;
 			}
 		}
 		
-		::SetWindowPos(::GetDlgItem(_hSelf, IDCANCEL), nullptr, rcToUse.left, (rcToUse.bottom + btnGap), 0, 0, SWP_NOSIZE | flags);
+		::SetWindowPos(::GetDlgItem(_hSelf, IDCANCEL), nullptr, closeNewRc.left, (closeNewRc.bottom + btnGap), 0, 0, SWP_NOSIZE | flags);
 
 		if (dlgT == FIND_DLG || dlgT == REPLACE_DLG || dlgT == MARK_DLG)
 		{
 			RECT rcCheckBtn{};
 			getMappedChildRect(IDC_IN_SELECTION_CHECK, rcCheckBtn);
-			::SetWindowPos(::GetDlgItem(_hSelf, IDC_IN_SELECTION_CHECK), nullptr, rcCheckBtn.left, ySelCheck + btnGap / 2, 0, 0, SWP_NOSIZE | flags);
 
 			const LONG xFrame = rcCheckBtn.left - btnGapOneHalf;
 			const LONG wFrame = (rcBtn2ndPos.right - rcCheckBtn.left) + btnGapDbl;
 			::SetWindowPos(::GetDlgItem(_hSelf, IDC_REPLACEINSELECTION), nullptr, xFrame, yFrame, wFrame, hFrame, flags);
 		}
+	}
+
+	if (dlgT == MARK_DLG)
+	{
+		const RECT rcMark = isNotLessMode ?  rcBtn2ndPos : rcBtn1stPos;
+		const RECT rcMarkClear = isNotLessMode ? rcBtn3rdPos : rcBtn2ndPos;
+		::SetWindowPos(::GetDlgItem(_hSelf, IDCMARKALL), nullptr, rcMark.left, rcMark.top, 0, 0, SWP_NOSIZE | flags);
+		::SetWindowPos(::GetDlgItem(_hSelf, IDC_CLEAR_ALL), nullptr, rcMarkClear.left, rcMarkClear.top, 0, 0, SWP_NOSIZE | flags);
 	}
 
 	if (fromColBtn)
@@ -4836,6 +5622,7 @@ void FindReplaceDlg::enableFindInFilesFunc()
 {
 	enableFindInFilesControls(true, false);
 	_currentStatus = FINDINFILES_DLG;
+	layoutFindWhatAndHighlight();
 	gotoCorrectTab();
 	calcAndSetCtrlsPos(_currentStatus);
 	wchar_t label[MAX_PATH]{};
@@ -4850,6 +5637,7 @@ void FindReplaceDlg::enableFindInProjectsFunc()
 {
 	enableFindInFilesControls(true, true);
 	_currentStatus = FINDINPROJECTS_DLG;
+	layoutFindWhatAndHighlight();
 	gotoCorrectTab();
 	calcAndSetCtrlsPos(_currentStatus);
 	wchar_t label[MAX_PATH]{};
@@ -4866,14 +5654,17 @@ void FindReplaceDlg::enableMarkFunc()
 {
 	enableFindInFilesControls(false, false);
 	enableMarkAllControls(true);
+	showFindDlgItem(IDC_HIGHLIGHT_MODE, false);
 
 	// Replace controls to hide
 	showFindDlgItem(ID_STATICTEXT_REPLACE, false);
 	showFindDlgItem(IDREPLACE, false);
+	showFindDlgItem(IDC_REPLACEANDSTOP, false);
 	showFindDlgItem(IDREPLACEWITH, false);
 	showFindDlgItem(IDD_FINDREPLACE_SWAP_BUTTON, false);
 	showFindDlgItem(IDREPLACEALL, false);
 	showFindDlgItem(IDC_REPLACE_OPENEDFILES, false);
+	showFindDlgItem(IDC_CONFIRMREPLACEOPENDOCS, false);
 
 	// find controls to hide
 	showFindDlgItem(IDC_FINDALL_OPENEDFILES, false);
@@ -4885,6 +5676,7 @@ void FindReplaceDlg::enableMarkFunc()
 	showFindDlgItem(IDC_FINDNEXT, false);
 
 	_currentStatus = MARK_DLG;
+	layoutFindWhatAndHighlight();
 	gotoCorrectTab();
 	calcAndSetCtrlsPos(_currentStatus);
 
@@ -4896,72 +5688,28 @@ void FindReplaceDlg::enableMarkFunc()
 	hideOrShowCtrl4reduceOrNormalMode(_currentStatus);
 }
 
-void FindReplaceDlg::combo2ExtendedMode(int comboID)
-{
-	HWND hFindCombo = ::GetDlgItem(_hSelf, comboID);
-	if (!hFindCombo) return;
-
-	wstring str2transform = getTextFromCombo(hFindCombo);
-
-	// Count the number of character '\n' and '\r'
-	size_t nbEOL = 0;
-	size_t str2transformLen = lstrlen(str2transform.c_str());
-	for (size_t i = 0 ; i < str2transformLen ; ++i)
-	{
-		if (str2transform[i] == '\r' || str2transform[i] == '\n')
-			++nbEOL;
-	}
-
-	if (nbEOL)
-	{
-		wchar_t * newBuffer = new wchar_t[str2transformLen + nbEOL*2 + 1];
-		int j = 0;
-		for (size_t i = 0 ; i < str2transformLen ; ++i)
-		{
-			if (str2transform[i] == '\r')
-			{
-				newBuffer[j++] = '\\';
-				newBuffer[j++] = 'r';
-			}
-			else if (str2transform[i] == '\n')
-			{
-				newBuffer[j++] = '\\';
-				newBuffer[j++] = 'n';
-			}
-			else
-			{
-				newBuffer[j++] = str2transform[i];
-			}
-		}
-		newBuffer[j++] = '\0';
-		setSearchText(newBuffer);
-
-		_options._searchType = FindExtended;
-		::SendDlgItemMessage(_hSelf, IDNORMAL, BM_SETCHECK, FALSE, 0);
-		::SendDlgItemMessage(_hSelf, IDEXTENDED, BM_SETCHECK, TRUE, 0);
-		::SendDlgItemMessage(_hSelf, IDREGEXP, BM_SETCHECK, FALSE, 0);
-
-		delete [] newBuffer;
-	}
-}
-
-void FindReplaceDlg::drawItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
+void FindReplaceDlg::drawStatusBarItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
 {
 	//printStr(L"OK"));
-	COLORREF fgColor = RGB(0, 0, 0); // black by default
-	PCTSTR ptStr =(PCTSTR)lpDrawItemStruct->itemData;
-
+	COLORREF fgColor = black; // black by default
+	auto ptStr = reinterpret_cast<const wchar_t*>(lpDrawItemStruct->itemData);
+	NppParameters& nppParamInst = NppParameters::getInstance();
+	
 	if (_statusbarFindStatus == FSNotFound)
 	{
-		fgColor = RGB(0xFF, 00, 00); // red
+		fgColor = nppParamInst.getFindDlgStatusMsgColor(0);
 	}
 	else if (_statusbarFindStatus == FSMessage)
 	{
-		fgColor = RGB(0, 0, 0xFF); // blue
+		fgColor = nppParamInst.getFindDlgStatusMsgColor(1);
 	}
 	else if (_statusbarFindStatus == FSTopReached || _statusbarFindStatus == FSEndReached)
 	{
-		fgColor = RGB(0, 166, 0); // green
+		fgColor = nppParamInst.getFindDlgStatusMsgColor(2);
+	}
+	else if (_statusbarFindStatus == FSWarning)
+	{
+		fgColor = nppParamInst.getFindDlgStatusMsgColor(3);
 	}
 	else if (_statusbarFindStatus == FSNoMessage)
 	{
@@ -4974,20 +5722,33 @@ void FindReplaceDlg::drawItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
 
 		if (_statusbarFindStatus == FSNotFound)
 		{
-			fgColor = RGB(0xFF, 0x50, 0x50); // red
+			HLSColour hls(nppParamInst.getFindDlgStatusMsgColor(0));
+			fgColor = hls.toRGB4DarkMod();
 		}
 		else if (_statusbarFindStatus == FSMessage)
 		{
-			fgColor = RGB(0x70, 0x70, 0xFF); // blue
+			HLSColour hls(nppParamInst.getFindDlgStatusMsgColor(1));
+			fgColor = hls.toRGB4DarkMod();
 		}
 		else if (_statusbarFindStatus == FSTopReached || _statusbarFindStatus == FSEndReached)
 		{
-			fgColor = RGB(0x50, 0xFF, 0x50); // green
+			HLSColour hls(nppParamInst.getFindDlgStatusMsgColor(2));
+			fgColor = hls.toRGB4DarkMod();
+		}
+		else if (_statusbarFindStatus == FSWarning)
+		{
+			HLSColour hls(nppParamInst.getFindDlgStatusMsgColor(3));
+			fgColor = hls.toRGB4DarkMod();
 		}
 	}
 
 	SetTextColor(lpDrawItemStruct->hDC, fgColor);
 	::SetBkMode(lpDrawItemStruct->hDC, TRANSPARENT);
+
+	if (NppDarkMode::isEnabled())
+	{
+		::FillRect(lpDrawItemStruct->hDC, &lpDrawItemStruct->rcItem, NppDarkMode::getBackgroundBrush());
+	}
 
 	RECT rect{};
 	_statusBar.getClientRect(rect);
@@ -4997,12 +5758,13 @@ void FindReplaceDlg::drawItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
 		rect.left += 2;
 	}
 
-	::DrawText(lpDrawItemStruct->hDC, ptStr, lstrlen(ptStr), &rect, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+	const auto len = static_cast<int>(std::wcslen(ptStr));
+	::DrawTextW(lpDrawItemStruct->hDC, ptStr, len, &rect, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
 	if (_statusbarTooltipMsg.empty()) return;
 
 	SIZE size{};
-	::GetTextExtentPoint32(lpDrawItemStruct->hDC, ptStr, lstrlen(ptStr), &size);
+	::GetTextExtentPoint32W(lpDrawItemStruct->hDC, ptStr, len, &size);
 	int s = (rect.bottom - rect.top) & 0x70; // limit s to available icon sizes and avoid uneven scalings
 	if (s > 0)
 	{
@@ -5013,19 +5775,19 @@ void FindReplaceDlg::drawItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
 		}
 
 		if (!_statusbarTooltipIcon)
-			_statusbarTooltipIcon = (HICON)::LoadImage(_hInst, MAKEINTRESOURCE(IDI_GET_INFO_FROM_TOOLTIP), IMAGE_ICON, s, s, 0);
+			DPIManagerV2::loadIcon(_hInst, MAKEINTRESOURCE(IDI_GET_INFO_FROM_TOOLTIP), s, s, &_statusbarTooltipIcon);
 
 		if (_statusbarTooltipIcon)
 		{
 			_statusbarTooltipIconSize = s;
 			rect.left = rect.left + size.cx + s / 2;
 			rect.top  = (rect.top + rect.bottom - s) / 2;
-			DrawIconEx (lpDrawItemStruct->hDC, rect.left, rect.top, _statusbarTooltipIcon, s, s, 0, NULL, DI_NORMAL);
+			::DrawIconEx(lpDrawItemStruct->hDC, rect.left, rect.top, _statusbarTooltipIcon, s, s, 0, nullptr, DI_NORMAL);
 			if (!_statusbarTooltipWnd)
 			{
 				rect.right = rect.left + s;
 				rect.bottom = rect.top + s;
-				_statusbarTooltipWnd = CreateToolTipRect(1, _statusBar.getHSelf(), _hInst, const_cast<PTSTR>(_statusbarTooltipMsg.c_str()), rect);
+				_statusbarTooltipWnd = createToolTipRect(1, _statusBar.getHSelf(), _hInst, _statusbarTooltipMsg.data(), rect);
 
 				NppDarkMode::setDarkTooltips(_statusbarTooltipWnd, NppDarkMode::ToolTipsType::tooltip);
 			}
@@ -5037,10 +5799,8 @@ void FindReplaceDlg::drawItem(LPDRAWITEMSTRUCT lpDrawItemStruct)
 	}
 }
 
-bool FindReplaceDlg::replaceInFilesConfirmCheck(wstring directory, wstring fileTypes)
+bool FindReplaceDlg::replaceInFilesConfirmCheck(const wstring& directory, const wstring& fileTypes)
 {
-	bool confirmed = false;
-
 	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 
 	wstring title = pNativeSpeaker->getLocalizedStrFromID("replace-in-files-confirm-title", L"Are you sure?");
@@ -5057,51 +5817,78 @@ bool FindReplaceDlg::replaceInFilesConfirmCheck(wstring directory, wstring fileT
 
 	msg += msg2;
 
-	int res = ::MessageBox(NULL, msg.c_str(), title.c_str(), MB_OKCANCEL | MB_DEFBUTTON2 | MB_TASKMODAL);
-
-	if (res == IDOK)
-	{
-		confirmed = true;
-	}
-
+	const bool confirmed = NppDarkMode::darkMessageBoxW(nullptr, msg.c_str(), title.c_str(), MB_OKCANCEL | MB_DEFBUTTON2 | MB_TASKMODAL) == IDOK;
 	return confirmed;
 }
 
 bool FindReplaceDlg::replaceInProjectsConfirmCheck()
 {
-	bool confirmed = false;
-
 	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 
 	wstring title = pNativeSpeaker->getLocalizedStrFromID("replace-in-projects-confirm-title", L"Are you sure?");
 
 	wstring msg = pNativeSpeaker->getLocalizedStrFromID("replace-in-projects-confirm-message", L"Do you want to replace all occurrences in all documents in the selected Project Panel(s)?");
-	int res = ::MessageBox(NULL, msg.c_str(), title.c_str(), MB_OKCANCEL | MB_DEFBUTTON2 | MB_TASKMODAL);
 
-	if (res == IDOK)
-	{
-		confirmed = true;
-	}
-
+	const bool confirmed = NppDarkMode::darkMessageBoxW(nullptr, msg.c_str(), title.c_str(), MB_OKCANCEL | MB_DEFBUTTON2 | MB_TASKMODAL) == IDOK;
 	return confirmed;
 }
 
-bool FindReplaceDlg::replaceInOpenDocsConfirmCheck(void)
+bool FindReplaceDlg::replaceInOpenDocsConfirmCheck()
 {
-	bool confirmed = false;
-
 	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 	wstring title = pNativeSpeaker->getLocalizedStrFromID("replace-in-open-docs-confirm-title", L"Are you sure?");
 	wstring msg = pNativeSpeaker->getLocalizedStrFromID("replace-in-open-docs-confirm-message", L"Are you sure you want to replace all occurrences in all open documents?");
 
-	int res = ::MessageBox(NULL, msg.c_str(), title.c_str(), MB_OKCANCEL | MB_DEFBUTTON2 | MB_TASKMODAL);
-
-	if (res == IDOK)
-	{
-		confirmed = true;
-	}
-
+	const bool confirmed = NppDarkMode::darkMessageBoxW(nullptr, msg.c_str(), title.c_str(), MB_OKCANCEL | MB_DEFBUTTON2 | MB_TASKMODAL) == IDOK;
 	return confirmed;
+}
+
+bool FindReplaceDlg::isSearchUnicodeCharOnAnsi(const wchar_t* text) const
+{
+	if ((*_ppEditView)->execute(SCI_GETCODEPAGE) == CP_ACP)
+	{
+		BOOL convertible = FALSE;
+		WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, text, -1, nullptr, 0, nullptr, &convertible);
+		return convertible;
+	}
+	return false;
+}
+
+// Expand selection (if needed) and set the selected text in Find What field.
+// Return empty string if nothing to set in find field.
+// Otherwise return string in which the selected text was copied.
+wstring FindReplaceDlg::setSearchText()
+{
+	const NppGUI& nppGui = NppParameters::getInstance().getNppGUI();
+	Sci_Position selStrCharNum = 0;
+	auto selStr = (*_ppEditView)->getSelectedTextToWChar(true, &selStrCharNum);
+
+	if (!selStr.empty() && selStrCharNum <= nppGui._fillFindWhatThreshold)
+	{
+		setSearchText(selStr.c_str());
+		return selStr;
+	}
+	return L"";
+}
+
+// Set the selected text in Find What field, according the Search settings.
+// Return empty string if nothing to set in find field.
+// Otherwise return string in which the selected text was copied.
+wstring FindReplaceDlg::setSearchTextWithSettings()
+{
+	const NppGUI& nppGui = NppParameters::getInstance().getNppGUI();
+	if (nppGui._fillFindFieldWithSelected)
+	{
+		Sci_Position selStrCharNum = 0;
+		auto selStr = (*_ppEditView)->getSelectedTextToWChar(nppGui._fillFindFieldSelectCaret, &selStrCharNum);
+
+		if (!selStr.empty() && selStrCharNum <= nppGui._fillFindWhatThreshold)
+		{
+			setSearchText(selStr.c_str());
+			return selStr;
+		}
+	}
+	return L"";
 }
 
 wstring Finder::getHitsString(int count) const
@@ -5132,10 +5919,14 @@ wstring Finder::getHitsString(int count) const
 
 void Finder::addSearchLine(const wchar_t *searchName)
 {
+	wstring oneLineSearchName = searchName;
+	oneLineSearchName.erase(std::remove(oneLineSearchName.begin(), oneLineSearchName.end(), L'\r'), oneLineSearchName.end());
+	oneLineSearchName.erase(std::remove(oneLineSearchName.begin(), oneLineSearchName.end(), L'\n'), oneLineSearchName.end());
+
 	NativeLangSpeaker *pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 	wstring str = pNativeSpeaker->getLocalizedStrFromID("find-result-title", L"Search");
 	str += L" \"";
-	str += searchName;
+	str += oneLineSearchName;
 	str += L"\" \r\n";
 
 	setFinderReadOnly(false);
@@ -5176,9 +5967,9 @@ void Finder::addFileHitCount(int count)
 
 void Finder::addSearchResultInfo(int count, int countSearched, bool searchedEntireNotSelection, const FindOption* pFindOpt)
 {
-	wstring nbResStr = std::to_wstring(count);
-	wstring nbFoundFilesStr = std::to_wstring(_nbFoundFiles);
-	wstring nbSearchedFilesStr = std::to_wstring(countSearched);
+	wstring nbResStr = commafyInt(count);
+	wstring nbFoundFilesStr = commafyInt(_nbFoundFiles);
+	wstring nbSearchedFilesStr = commafyInt(countSearched);
 
 	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 
@@ -5252,7 +6043,7 @@ void Finder::addSearchResultInfo(int count, int countSearched, bool searchedEnti
 	setFinderReadOnly(true);
 }
 
-const char* Finder::foundLine(FoundInfo fi, SearchResultMarkingLine miLine, const wchar_t* foundline, size_t totalLineNumber)
+string Finder::foundLine(FoundInfo fi, SearchResultMarkingLine miLine, const wchar_t* foundline, size_t foundLineLen, size_t totalLineNumber)
 {
 	bool isRepeatedLine = false;
 
@@ -5290,10 +6081,13 @@ const char* Finder::foundLine(FoundInfo fi, SearchResultMarkingLine miLine, cons
 
 	miLine._segmentPostions[0].first += headerStr.length();
 	miLine._segmentPostions[0].second += headerStr.length();
-	headerStr += foundline;
+
+	headerStr += wstring(foundline, foundLineLen);
+	
 	WcharMbcsConvertor& wmc = WcharMbcsConvertor::getInstance();
-	const char* text2AddUtf8 = wmc.wchar2char(headerStr.c_str(), SC_CP_UTF8, &miLine._segmentPostions[0].first, &miLine._segmentPostions[0].second); // certainly utf8 here
-	size_t text2AddUtf8Len = strlen(text2AddUtf8);
+	int text2AddUtf8Len = 0;
+	const char* text2AddUtf8 = wmc.wchar2char(headerStr.c_str(), SC_CP_UTF8, &miLine._segmentPostions[0].first, &miLine._segmentPostions[0].second, static_cast<int>(headerStr.length()), &text2AddUtf8Len); // certainly utf8 here
+	
 
 	// if current line is the repeated line of previous one, and settings make per found line show ONCE in the result even there are several found occurences in the same line, for:
 	if ((isRepeatedLine && 
@@ -5320,13 +6114,13 @@ const char* Finder::foundLine(FoundInfo fi, SearchResultMarkingLine miLine, cons
 			while ((cut > 0) && (!Utf8::isValid(&text2AddUtf8[cut], (int)(text2AddUtf8Len - cut))))
 				cut--;
 
-			memcpy((void*)&text2AddUtf8[cut], endOfLongLine, lenEndOfLongLine + 1);
-			text2AddUtf8Len = cut + lenEndOfLongLine;
+			memcpy(static_cast<void*>(const_cast<char*>(&text2AddUtf8[cut])), endOfLongLine, lenEndOfLongLine + 1);
+			text2AddUtf8Len = static_cast<int>(cut + lenEndOfLongLine);
 		}
 
 		_pMainMarkings->push_back(miLine);
 
-		return text2AddUtf8;
+		return string(text2AddUtf8, text2AddUtf8Len);
 	}
 }
 
@@ -5341,7 +6135,7 @@ void Finder::removeAll()
 
 void Finder::openAll()
 {
-	for (auto&& path : getResultFilePaths())
+	for (auto&& path : getResultFilePaths(true))
 	{
 		::SendMessage(_hParent, WM_DOOPEN, 0, reinterpret_cast<LPARAM>(path.c_str()));
 	}
@@ -5350,7 +6144,7 @@ void Finder::openAll()
 void Finder::copyPathnames()
 {
 	wstring toClipboard;
-	for (auto&& path : getResultFilePaths())
+	for (auto&& path : getResultFilePaths(true))
 	{
 		toClipboard += path + L"\r\n";
 	}
@@ -5359,7 +6153,7 @@ void Finder::copyPathnames()
 		if (!str2Clipboard(toClipboard, _hSelf))
 		{
 			assert(false);
-			::MessageBox(NULL, L"Error placing pathnames into clipboard.", L"Notepad++", MB_ICONINFORMATION);
+			NppDarkMode::darkMessageBoxW(nullptr, L"Error placing pathnames into clipboard.", L"Notepad++", MB_ICONINFORMATION);
 		}
 	}
 }
@@ -5391,7 +6185,7 @@ void Finder::purgeToggle()
 	}
 }
 
-bool Finder::isLineActualSearchResult(const wstring & s) const
+bool Finder::isLineActualSearchResult(const wstring& s)
 {
 	// actual-search-result lines are the only type that start with a tab character
 	// sample: "\tLine 123: xxxxxxHITxxxxxx"
@@ -5421,23 +6215,27 @@ wstring & Finder::prepareStringForClipboard(wstring & s) const
 
 void Finder::copy()
 {
-	if (_scintView.execute(SCI_GETSELECTIONS) > 1) // multi-selection
-	{
-		// don't do anything if user has made a column/rectangular selection
-		return;
-	}
+	const pair<size_t, size_t> lineRange = _scintView.getSelectionLinesRange();
+	size_t fromLine = lineRange.first;
+	size_t toLine = lineRange.second;
 
-	size_t fromLine = 0, toLine = 0;
+	if (_scintView.execute(SCI_GETSELECTIONEMPTY) || fromLine == toLine)
 	{
-		const pair<size_t, size_t> lineRange = _scintView.getSelectionLinesRange();
-		fromLine = lineRange.first;
-		toLine = lineRange.second;
-
-		// Abuse fold levels to find out which lines to copy to clipboard.
-		// We get the current line and then the next line which has a smaller fold level (SCI_GETLASTCHILD).
-		// Then we loop all lines between them and determine which actually contain search results.
 		const int selectedLineFoldLevel = _scintView.execute(SCI_GETFOLDLEVEL, fromLine) & SC_FOLDLEVELNUMBERMASK;
-		toLine = _scintView.execute(SCI_GETLASTCHILD, toLine, selectedLineFoldLevel);
+		if (selectedLineFoldLevel != resultLevel)
+		{
+			// caret on Search "..." header line
+			// or
+			// caret is on a line with a pathname
+			
+			// locate the final resultLevel line under its parent grouping
+			toLine = _scintView.execute(SCI_GETLASTCHILD, fromLine, selectedLineFoldLevel);
+			const int toLineFoldLevel = _scintView.execute(SCI_GETFOLDLEVEL, toLine) & SC_FOLDLEVELNUMBERMASK;
+			if (toLineFoldLevel != resultLevel)
+			{
+				return;  // the search had 0 hits, so no resultLevel lines, nothing to copy
+			}
+		}
 	}
 
 	std::vector<wstring> lines;
@@ -5457,13 +6255,10 @@ void Finder::copy()
 	wstring toClipboard;
 	stringJoin(lines, L"\r\n", toClipboard);
 	toClipboard += L"\r\n";
-	if (!toClipboard.empty())
+	if (!str2Clipboard(toClipboard, _hSelf))
 	{
-		if (!str2Clipboard(toClipboard, _hSelf))
-		{
-			assert(false);
-			::MessageBox(NULL, L"Error placing text in clipboard.", L"Notepad++", MB_ICONINFORMATION);
-		}
+		assert(false);
+		NppDarkMode::darkMessageBoxW(nullptr, L"Error placing text in clipboard.", L"Notepad++", MB_ICONINFORMATION);
 	}
 }
 
@@ -5484,7 +6279,7 @@ void Finder::beginNewFilesSearch()
 	_nbFoundFiles = 0;
 
 	// fold all old searches (1st level only)
-	_scintView.collapse(searchHeaderLevel - SC_FOLDLEVELBASE, fold_collapse);
+	_scintView.foldLevel(searchHeaderLevel - SC_FOLDLEVELBASE, fold_collapse);
 }
 
 void Finder::finishFilesSearch(int count, int searchedCount, bool searchedEntireNotSelection, const FindOption* pFindOpt)
@@ -5573,7 +6368,7 @@ void Finder::setFinderStyle()
 	_scintView.execute(SCI_COLOURISE, 0, -1);
 
 	// finder fold style follows user preference but use box when user selects none
-	ScintillaViewParams& svp = (ScintillaViewParams&)NppParameters::getInstance().getSVP();
+	const ScintillaViewParams& svp = NppParameters::getInstance().getSVP();
 	_scintView.setMakerStyle(svp._folderStyle == FOLDER_STYLE_NONE ? FOLDER_STYLE_BOX : svp._folderStyle);
 }
 
@@ -5597,6 +6392,12 @@ intptr_t CALLBACK Finder::run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam
 	{
 		case WM_COMMAND :
 		{
+			if (HIWORD(wParam) == SCEN_SETFOCUS)
+			{
+				::SendMessage(_hParent, NPPM_INTERNAL_CHECKUNDOREDOSTATE, 0, 0);
+				return TRUE;
+			}
+
 			switch (wParam)
 			{
 				case NPPM_INTERNAL_FINDINFINDERDLG:
@@ -5623,7 +6424,7 @@ intptr_t CALLBACK Finder::run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam
 
 				case NPPM_INTERNAL_SCINTILLAFINDERUNCOLLAPSE :
 				{
-					_scintView.foldAll(fold_uncollapse);
+					_scintView.foldAll(fold_expand);
 					return TRUE;
 				}
 
@@ -5701,12 +6502,12 @@ intptr_t CALLBACK Finder::run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam
 				wstring copyLines = pNativeSpeaker->getLocalizedStrFromID("finder-copy", L"Copy Selected Line(s)");
 				wstring copyVerbatim = pNativeSpeaker->getNativeLangMenuString(IDM_EDIT_COPY, L"Copy", true);
 				copyVerbatim += L"\tCtrl+C";
-				wstring copyPaths = pNativeSpeaker->getLocalizedStrFromID("finder-copy-paths", L"Copy Pathname(s)");
+				wstring copyPaths = pNativeSpeaker->getLocalizedStrFromID("finder-copy-selected-paths", L"Copy Selected Pathname(s)");
 				wstring selectAll = pNativeSpeaker->getNativeLangMenuString(IDM_EDIT_SELECTALL, L"Select all", true);
 				selectAll += L"\tCtrl+A";
 				wstring clearAll = pNativeSpeaker->getLocalizedStrFromID("finder-clear-all", L"Clear all");
 				wstring purgeForEverySearch = pNativeSpeaker->getLocalizedStrFromID("finder-purge-for-every-search", L"Purge for every search");
-				wstring openAll = pNativeSpeaker->getLocalizedStrFromID("finder-open-all", L"Open all");
+				wstring openSelectedPath = pNativeSpeaker->getLocalizedStrFromID("finder-open-selected-paths", L"Open Selected Pathname(s)");
 				wstring wrapLongLines = pNativeSpeaker->getLocalizedStrFromID("finder-wrap-long-lines", L"Word wrap long lines");
 
 				tmp.push_back(MenuItemUnit(NPPM_INTERNAL_FINDINFINDERDLG, findInFinder));
@@ -5722,7 +6523,7 @@ intptr_t CALLBACK Finder::run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam
 				tmp.push_back(MenuItemUnit(NPPM_INTERNAL_SCINTILLAFINDERSELECTALL, selectAll));
 				tmp.push_back(MenuItemUnit(NPPM_INTERNAL_SCINTILLAFINDERCLEARALL, clearAll));
 				tmp.push_back(MenuItemUnit(0, L"Separator"));
-				tmp.push_back(MenuItemUnit(NPPM_INTERNAL_SCINTILLAFINDEROPENALL, openAll));
+				tmp.push_back(MenuItemUnit(NPPM_INTERNAL_SCINTILLAFINDEROPENALL, openSelectedPath));
 				// configuration items go at the bottom:
 				tmp.push_back(MenuItemUnit(0, L"Separator"));
 				tmp.push_back(MenuItemUnit(NPPM_INTERNAL_SCINTILLAFINDERWRAP, wrapLongLines));
@@ -5816,7 +6617,7 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 			{
 				if (FSNotFound != getFindStatus())
 				{
-					return NppDarkMode::onCtlColorSofter(hdc);
+					return NppDarkMode::onCtlColorCtrl(hdc);
 				}
 				else // text not found
 				{
@@ -5839,7 +6640,7 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 		case WM_CTLCOLORDLG:
 		case WM_CTLCOLORSTATIC:
 		{
-			return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wParam));
+			return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wParam));
 		}
 
 		case WM_PRINTCLIENT:
@@ -5860,6 +6661,12 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 		case WM_INITDIALOG:
 		{
 			NppDarkMode::autoSubclassAndThemeChildControls(getHSelf());
+
+			const FindHistory& findHistory = NppParameters::getInstance().getFindHistory();
+			setChecked(IDC_INCFINDMATCHCASE, findHistory._isIncrementalMatchCase);
+			setChecked(IDC_INCFINDHILITEALL, findHistory._isIncrementalHighlightAll);
+			setChecked(IDC_INCFINDCOUNT, findHistory._isIncrementalCount);
+			::SetDlgItemText(_hSelf, IDC_GOUPDOWN_TOGGLE_BUTTON, findHistory._incrementalSearchBarAtTop ? L"˅" : L"˄");
 			return TRUE;
 		}
 
@@ -5873,10 +6680,20 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 
 			switch (LOWORD(wParam))
 			{
+				case IDC_GOUPDOWN_TOGGLE_BUTTON:
+				{
+					FindHistory& findHistory = NppParameters::getInstance().getFindHistory();
+					findHistory._incrementalSearchBarAtTop = !findHistory._incrementalSearchBarAtTop;
+					::SetDlgItemText(_hSelf, IDC_GOUPDOWN_TOGGLE_BUTTON, findHistory._incrementalSearchBarAtTop ? L"˅" : L"˄");
+					::SendMessage(_hParent, NPPM_INTERNAL_INCSEARCHBARPOSITION, 0, 0);
+					return TRUE;
+				}
+
 				case IDCANCEL :
 					(*(_pFRDlg->_ppEditView))->clearIndicator(SCE_UNIVERSAL_FOUND_STYLE_INC);
-					(*(_pFRDlg->_ppEditView))->getFocus();
+					(*(_pFRDlg->_ppEditView))->grabFocus();
 					display(false);
+					_matches.clear();
 					return TRUE;
 
 				case IDM_SEARCH_FINDINCREMENT:	// Accel table: Start incremental search
@@ -5893,7 +6710,7 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 				case IDM_SEARCH_FINDNEXT:		// Accel table: find next
 				case IDC_INCFINDPREVOK:
 				case IDC_INCFINDNXTOK:
-				case IDOK:
+				case IDOK:						// Enter key in the edit field
 					updateSearch = true;
 					advance = true;
 					forward = (LOWORD(wParam) == IDC_INCFINDNXTOK) ||
@@ -5903,13 +6720,21 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 					break;
 
 				case IDC_INCFINDMATCHCASE:
+					NppParameters::getInstance().getFindHistory()._isIncrementalMatchCase = isCheckedOrNot(IDC_INCFINDMATCHCASE);
 					updateSearch = true;
 					updateCase = true;
 					updateHiLight = true;
+					_matches.clear();
 					break;
 
 				case IDC_INCFINDHILITEALL:
+					NppParameters::getInstance().getFindHistory()._isIncrementalHighlightAll = isCheckedOrNot(IDC_INCFINDHILITEALL);
 					updateHiLight = true;
+					break;
+
+				case IDC_INCFINDCOUNT:
+					NppParameters::getInstance().getFindHistory()._isIncrementalCount = isCheckedOrNot(IDC_INCFINDCOUNT);
+					_matches.clear();
 					break;
 
 				case IDC_INCFINDTEXT:
@@ -5918,6 +6743,7 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 						updateSearch = true;
 						updateHiLight = isCheckedOrNot(IDC_INCFINDHILITEALL);
 						updateCase = isCheckedOrNot(IDC_INCFINDMATCHCASE);
+						_matches.clear();
 						break;
 					}
 					// treat other edit notifications as unhandled
@@ -5929,17 +6755,39 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 			fo._isWholeWord = false;
 			fo._incrementalType = advance ? NextIncremental : FirstIncremental;
 			fo._whichDirection = forward ? DIR_DOWN : DIR_UP;
-			fo._isMatchCase = (BST_CHECKED == ::SendDlgItemMessage(_hSelf, IDC_INCFINDMATCHCASE, BM_GETCHECK, 0, 0));
+			fo._isMatchCase = isCheckedOrNot(IDC_INCFINDMATCHCASE);
 
 			wstring str2Search = getTextFromCombo(::GetDlgItem(_hSelf, IDC_INCFINDTEXT));
 			if (updateSearch)
 			{
 				FindStatus findStatus = FSFound;
-				bool isFound = _pFRDlg->processFindNext(str2Search.c_str(), &fo, &findStatus);
+				MatchPosition match;
+
+				bool isFound = _pFRDlg->processFindNext(str2Search.c_str(), &fo, &findStatus, FINDNEXTTYPE_FINDNEXT, &match);
 
 				fo._str2Search = str2Search;
-				int nbCounted = _pFRDlg->processAll(ProcessCountAll, &fo);
-				setFindStatus(findStatus, nbCounted);
+				intptr_t nth = 0;
+
+				if (isCheckedOrNot(IDC_INCFINDCOUNT))
+				{
+					if (!_matches.size())
+						_pFRDlg->processAll(ProcessCountAll, &fo, false, nullptr, -1, &_matches);
+
+					if (_matches.size() && (match.start > -1) && (match.end > -1))
+					{
+						size_t totalMatches = _matches.size();
+						for (size_t i = 0; i < totalMatches; ++i)
+						{
+							if ((match.start == _matches[i].start) && (match.end == _matches[i].end))
+							{
+								nth = i + 1;
+								break;
+							}
+						}
+					}
+				}
+
+				setFindStatus(findStatus, _matches.size(), static_cast<int>(nth));
 
 				// If case-sensitivity changed (to Match=yes), there may have been a matched selection that
 				// now does not match; so if Not Found, clear selection and put caret at beginning of what was
@@ -5953,8 +6801,7 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 
 			if (updateHiLight)
 			{
-				bool highlight = !str2Search.empty() &&
-					(BST_CHECKED == ::SendDlgItemMessage(_hSelf, IDC_INCFINDHILITEALL, BM_GETCHECK, 0, 0));
+				bool highlight = !str2Search.empty() && isCheckedOrNot(IDC_INCFINDHILITEALL);
 				markSelectedTextInc(highlight, &fo);
 			}
 			return TRUE;
@@ -5966,7 +6813,7 @@ intptr_t CALLBACK FindIncrementDlg::run_dlgProc(UINT message, WPARAM wParam, LPA
 			{
 				RECT rcClient{};
 				GetClientRect(_hSelf, &rcClient);
-				::FillRect(reinterpret_cast<HDC>(wParam), &rcClient, NppDarkMode::getDarkerBackgroundBrush());
+				::FillRect(reinterpret_cast<HDC>(wParam), &rcClient, NppDarkMode::getDlgBackgroundBrush());
 				return TRUE;
 			}
 			else
@@ -5996,17 +6843,19 @@ void FindIncrementDlg::markSelectedTextInc(bool enable, FindOption *opt)
 	//Get selection
 	Sci_CharacterRangeFull range = (*(_pFRDlg->_ppEditView))->getSelection();
 
-	//If nothing selected, dont mark anything
+	//If nothing selected, don't mark anything
 	if (range.cpMin == range.cpMax)
 		return;
 
-	wchar_t text2Find[FINDREPLACE_MAXLENGTH]{};
-	(*(_pFRDlg->_ppEditView))->getGenericSelectedText(text2Find, FINDREPLACE_MAXLENGTH, false);	//do not expand selection (false)
+	auto text2Find = (*(_pFRDlg->_ppEditView))->getSelectedTextToWChar(false);	//do not expand selection (false)
+	if (text2Find.empty())
+		return;
+
 	opt->_str2Search = text2Find;
 	_pFRDlg->markAllInc(opt);
 }
 
-void FindIncrementDlg::setFindStatus(FindStatus iStatus, int nbCounted)
+void FindIncrementDlg::setFindStatus(FindStatus iStatus, size_t nbCounted, int nth)
 {
 	wstring statusStr2Display;
 
@@ -6016,26 +6865,8 @@ void FindIncrementDlg::setFindStatus(FindStatus iStatus, int nbCounted)
 
 	NativeLangSpeaker* pNativeSpeaker = (NppParameters::getInstance()).getNativeLangSpeaker();
 
-	if (nbCounted >= 0)
-	{
-		statusStr2Display = pNativeSpeaker->getLocalizedStrFromID("IncrementalFind-FSFound", L"");
-
-		if (statusStr2Display.empty())
-		{
-			wchar_t strFindFSFound[128] = L"";
-
-			if (nbCounted == 1)
-				wsprintf(strFindFSFound, L"%d match", nbCounted);
-			else
-				wsprintf(strFindFSFound, L"%s matches", commafyInt(nbCounted).c_str());
-			statusStr2Display = strFindFSFound;
-		}
-		else
-		{
-			statusStr2Display = stringReplace(statusStr2Display, L"$INT_REPLACE$", std::to_wstring(nbCounted));
-		}
-	}
-
+	if (nbCounted > 0)
+		statusStr2Display = commafyInt(nth) + L"/" + commafyInt(nbCounted);
 
 	switch (iStatus)
 	{
@@ -6044,14 +6875,34 @@ void FindIncrementDlg::setFindStatus(FindStatus iStatus, int nbCounted)
 			break;
 
 		case FindStatus::FSTopReached:
-			statusStr2Display = pNativeSpeaker->getLocalizedStrFromID("IncrementalFind-FSTopReached", strFSTopReached);
+		{
+			auto topReached = pNativeSpeaker->getLocalizedStrFromID("IncrementalFind-FSTopReached", strFSTopReached);
+
+			if (nbCounted > 0)
+				statusStr2Display += (L" - " + topReached);
+			else
+				statusStr2Display = topReached;
+
 			break;
+		}
 
 		case FindStatus::FSEndReached:
-			statusStr2Display = pNativeSpeaker->getLocalizedStrFromID("IncrementalFind-FSEndReached", strFSEndReached);
+		{
+			auto endReached = pNativeSpeaker->getLocalizedStrFromID("IncrementalFind-FSEndReached", strFSEndReached);
+
+			if (nbCounted > 0)
+				statusStr2Display += (L" - " + endReached);
+			else
+				statusStr2Display = endReached;
+
 			break;
+		}
 
 		case FindStatus::FSFound:
+			break;
+
+		case FindStatus::FSResetCount:
+			statusStr2Display = L"";
 			break;
 
 		default:
@@ -6084,7 +6935,7 @@ void FindIncrementDlg::addToRebar(ReBar * rebar)
 	_rbBand.fMask   = RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE |
 					  RBBIM_SIZE | RBBIM_ID;
 
-	_rbBand.fStyle = RBBS_HIDDEN | RBBS_NOGRIPPER;
+	_rbBand.fStyle = RBBS_HIDDEN | RBBS_NOGRIPPER | RBBS_BREAK; // RBBS_BREAK: in the top rebar, a row of its own below the toolbar
 	_rbBand.hwndChild	= getHSelf();
 	_rbBand.wID			= REBAR_BAR_SEARCH;	//ID REBAR_BAR_SEARCH for search dialog
 	_rbBand.cxMinChild	= 0;
@@ -6093,6 +6944,14 @@ void FindIncrementDlg::addToRebar(ReBar * rebar)
 	_rbBand.cxIdeal		= _rbBand.cx			= client.right-client.left;
 
 	_pRebar->addBand(&_rbBand, true);
+
+	// fix for FindIncrementDlg::StaticDialog::Window::isVisible() to be usable for the nth/count optimization from the start
+	// - the above ReBar::addBand uses Windows Common Controls RB_INSERTBAND, which internal stuff causes
+	//   that the IncrementalSearch dlg child-wnd (passed in the REBARBANDINFO struct) has immediately the WS_VISIBLE set
+	//   after sending that RB_INSERTBAND msg, even if that IncrementalSearch dlg is not really visible yet
+	LONG_PTR style = ::GetWindowLongPtrW(_hSelf, GWL_STYLE);
+	::SetWindowLongPtrW(_hSelf, GWL_STYLE, style & ~WS_VISIBLE);
+
 	_pRebar->setGrayBackground(_rbBand.wID);
 }
 
@@ -6304,17 +7163,6 @@ int Progress::createProgressWindow()
 
 	::SendMessage(_hPBar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
 
-	// Set border so user can distinguish easier progress bar,
-	// especially, when getBackgroundColor is very similar or same 
-	// as getDarkerBackgroundColor
-	NppDarkMode::setBorder(_hPBar, NppDarkMode::isEnabled());
-	NppDarkMode::disableVisualStyle(_hPBar, NppDarkMode::isEnabled());
-	if (NppDarkMode::isEnabled())
-	{
-		::SendMessage(_hPBar, PBM_SETBKCOLOR, 0, static_cast<LPARAM>(NppDarkMode::getBackgroundColor()));
-		::SendMessage(_hPBar, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(NppDarkMode::getDarkerTextColor()));
-	}
-
 	wstring cancel = pNativeSpeaker->getLocalizedStrFromID("common-cancel", L"Cancel");
 	_hBtn = ::CreateWindowEx(0, WC_BUTTON, cancel.c_str(),
 		WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
@@ -6361,7 +7209,7 @@ RECT Progress::getDpiScaledWindowRect(UINT dpi) const
 
 	const DWORD style = WS_POPUP | WS_CAPTION;
 	const DWORD exStyle = WS_EX_APPWINDOW | WS_EX_TOOLWINDOW | WS_EX_OVERLAPPEDWINDOW | (pNativeSpeaker->isRTL() ? WS_EX_LAYOUTRTL : 0);
-	if (_dpiManager.adjustWindowRectExForDpi(&rc, style, FALSE, exStyle, dpi) == FALSE)
+	if (!_dpiManager.adjustWindowRectExForDpi(&rc, style, FALSE, exStyle, dpi))
 	{
 		rc.right = xClient + xBorderPadding;
 		rc.bottom = yClient + yBorderPadding;
@@ -6454,7 +7302,7 @@ LRESULT APIENTRY Progress::wndProc(HWND hwnd, UINT umsg, WPARAM wparam, LPARAM l
 		{
 			if (NppDarkMode::isEnabled())
 			{
-				return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wparam));
+				return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wparam));
 			}
 			break;
 		}
@@ -6463,7 +7311,7 @@ LRESULT APIENTRY Progress::wndProc(HWND hwnd, UINT umsg, WPARAM wparam, LPARAM l
 		{
 			if (NppDarkMode::isEnabled())
 			{
-				return NppDarkMode::onCtlColorDarker(reinterpret_cast<HDC>(wparam));
+				return NppDarkMode::onCtlColorDlg(reinterpret_cast<HDC>(wparam));
 			}
 			// transparent background for text, same as main window background
 			return reinterpret_cast<LRESULT>(::GetSysColorBrush(NULL_BRUSH));
@@ -6483,9 +7331,12 @@ LRESULT APIENTRY Progress::wndProc(HWND hwnd, UINT umsg, WPARAM wparam, LPARAM l
 			if (NppDarkMode::isEnabled())
 			{
 				RECT rc{};
-				GetClientRect(hwnd, &rc);
-				::FillRect(reinterpret_cast<HDC>(wparam), &rc, NppDarkMode::getDarkerBackgroundBrush());
+				::GetClientRect(hwnd, &rc);
+				::FillRect(reinterpret_cast<HDC>(wparam), &rc, NppDarkMode::getDlgBackgroundBrush());
+				return TRUE;
 			}
+			// With "break;" here it will cause the visual regression: https://community.notepad-plus-plus.org/topic/26815/notepad-v8-8-release/4?_=1746285454720
+			// Use "return TRUE;" instead.
 			return TRUE;
 		}
 
@@ -6499,7 +7350,7 @@ LRESULT APIENTRY Progress::wndProc(HWND hwnd, UINT umsg, WPARAM wparam, LPARAM l
 
 		case WM_GETDPISCALEDSIZE:
 		{
-			auto pw = reinterpret_cast<Progress*>(static_cast<LONG_PTR>(::GetWindowLongPtr(hwnd, GWLP_USERDATA)));
+			const auto pw = reinterpret_cast<Progress*>(static_cast<LONG_PTR>(::GetWindowLongPtr(hwnd, GWLP_USERDATA)));
 
 			const UINT newDpi = static_cast<UINT>(wparam);
 			RECT rcWindow = pw->getDpiScaledWindowRect(newDpi);

@@ -15,8 +15,33 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
-#include <shlwapi.h>
 #include "Notepad_plus_Window.h"
+
+#include <windows.h>
+
+#include <shlwapi.h>
+
+#include <chrono>
+#include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <Scintilla.h>
+
+#include "Common.h"
+#include "Notepad_plus.h"
+#include "Notepad_plus_msgs.h"
+#include "NppConstants.h"
+#include "NppDarkMode.h"
+#include "Parameters.h"
+#include "Window.h"
+#include "WordStyleDlg.h"
+#include "dpiManagerV2.h"
+#include "menuCmdID.h"
+#include "resource.h"
+#include "trayIconControler.h"
 
 HWND Notepad_plus_Window::gNppHWND = NULL;
 
@@ -47,17 +72,15 @@ namespace // anonymous
 
 } // anonymous namespace
 
-using namespace std;
-
 void Notepad_plus_Window::setStartupBgColor(COLORREF BgColor)
 {
 	RECT windowClientArea;
 	HDC hdc = GetDCEx(_hSelf, NULL, DCX_CACHE | DCX_LOCKWINDOWUPDATE); //lock window update flag due to PaintLocker
 	GetClientRect(_hSelf, &windowClientArea);
-	FillRect(hdc, &windowClientArea, CreateSolidBrush(BgColor));
+	::SetDCBrushColor(hdc, BgColor);
+	::FillRect(hdc, &windowClientArea, static_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
 	ReleaseDC(_hSelf, hdc);
 }
-
 
 
 void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdLine, CmdLineParams *cmdLineParams)
@@ -72,7 +95,7 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 	nppClass.hInstance = _hInst;
 	nppClass.hIcon = ::LoadIcon(hInst, MAKEINTRESOURCE(IDI_M30ICON));
 	nppClass.hCursor = ::LoadCursor(NULL, IDC_ARROW);
-	nppClass.hbrBackground = ::CreateSolidBrush(::GetSysColor(COLOR_MENU));
+	nppClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_MENU + 1);
 	nppClass.lpszMenuName = MAKEINTRESOURCE(IDR_M30_MENU);
 	nppClass.lpszClassName = _className;
 
@@ -90,6 +113,8 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		_notepad_plus_plus_core._pluginsManager.disable();
 
 	nppGUI._isCmdlineNosessionActivated = cmdLineParams->_isNoSession;
+	nppGUI._isFullReadOnly = cmdLineParams->_isFullReadOnly;
+	nppGUI._isFullReadOnlySavingForbidden = cmdLineParams->_isFullReadOnlySavingForbidden;
 
 	_hIconAbsent = ::LoadIcon(hInst, MAKEINTRESOURCE(IDI_ICONABSENT));
 
@@ -98,16 +123,24 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		_className,
 		L"Notepad++",
 		(WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN),
-		// CreateWindowEx bug : set all 0 to walk around the pb
+		// CreateWindowEx bug : set all 0 to walk around the problem
 		0, 0, 0, 0,
 		_hParent, nullptr, _hInst,
-		(LPVOID) this); // pass the ptr of this instantiated object
+		this); // pass the ptr of this instantiated object
         // for retrieve it in Notepad_plus_Proc from
         // the CREATESTRUCT.lpCreateParams afterward.
 
 	if (NULL == _hSelf)
 		throw std::runtime_error("Notepad_plus_Window::init : CreateWindowEx() function return null");
 
+	if (!cmdLineParams->_pluginMessage.empty())
+	{
+		SCNotification scnN{};
+		scnN.nmhdr.code = NPPN_CMDLINEPLUGINMSG;
+		scnN.nmhdr.hwndFrom = _hSelf;
+		scnN.nmhdr.idFrom = reinterpret_cast<uptr_t>(cmdLineParams->_pluginMessage.c_str());
+		_notepad_plus_plus_core._pluginsManager.notify(&scnN);
+	}
 
 	PaintLocker paintLocker{_hSelf};
 
@@ -117,7 +150,23 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 
 	if (cmdLineParams->isPointValid())
 	{
-		::MoveWindow(_hSelf, cmdLineParams->_point.x, cmdLineParams->_point.y, nppGUI._appPos.right, nppGUI._appPos.bottom, TRUE);
+		// Keep a part of the title bar on the screen, so that the window can still be reached
+		POINT pt = cmdLineParams->_point;
+		MONITORINFO mi{};
+		mi.cbSize = sizeof(mi);
+		::GetMonitorInfo(::MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi);
+
+		const UINT dpi = DPIManagerV2::getDpiForWindow(_hSelf);
+		const int offsetWorkspace = DPIManagerV2::scale(10, dpi);
+		const int offsetWindow = DPIManagerV2::scale(170, dpi);
+
+		if (pt.x > (mi.rcWork.right - offsetWorkspace))
+			pt.x -= offsetWindow;
+
+		if (pt.y > (mi.rcWork.bottom - offsetWorkspace))
+			pt.y -= offsetWindow;
+
+		::MoveWindow(_hSelf, pt.x, pt.y, nppGUI._appPos.right, nppGUI._appPos.bottom, TRUE);
 	}
 	else
 	{
@@ -129,10 +178,10 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		else
 			posInfo.showCmd = nppGUI._isMaximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
 
-		posInfo.ptMinPosition.x = (LONG)-1;
-		posInfo.ptMinPosition.y = (LONG)-1;
-		posInfo.ptMaxPosition.x = (LONG)-1;
-		posInfo.ptMaxPosition.y = (LONG)-1;
+		posInfo.ptMinPosition.x = static_cast<LONG>(-1);
+		posInfo.ptMinPosition.y = static_cast<LONG>(-1);
+		posInfo.ptMaxPosition.x = static_cast<LONG>(-1);
+		posInfo.ptMaxPosition.y = static_cast<LONG>(-1);
 		posInfo.rcNormalPosition.left   = nppGUI._appPos.left;
 		posInfo.rcNormalPosition.top    = nppGUI._appPos.top;
 		posInfo.rcNormalPosition.bottom = nppGUI._appPos.top + nppGUI._appPos.bottom;
@@ -142,11 +191,11 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		::SetWindowPlacement(_hSelf,&posInfo);
 		
 		if (NppDarkMode::isEnabled())
-			setStartupBgColor(NppDarkMode::getBackgroundColor()); //draw dark background when opening Npp without position data
+			setStartupBgColor(NppDarkMode::getDlgBackgroundColor()); //draw dark background when opening Npp without position data
 	}
 
 	if ((nppGUI._tabStatus & TAB_MULTILINE) != 0)
-		::SendMessage(_hSelf, WM_COMMAND, IDM_VIEW_DRAWTABBAR_MULTILINE, 0);
+		::SendMessage(_hSelf, NPPM_INTERNAL_MULTILINETABBAR, 0, 0);
 
 	if (!nppGUI._menuBarShow)
 		::SetMenu(_hSelf, NULL);
@@ -158,9 +207,14 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		if (cmdLineParams->_isNoTab)
 		{
 			// Restore old settings when tab bar has been hidden from tab bar.
-			nppGUI._tabStatus = tabStatusOld;
+			if (!(tabStatusOld & TAB_HIDE))
+				nppGUI._forceTabbarVisible = true;
 		}
 	}
+
+	if (cmdLineParams->_monitoringMode)
+		nppParams.setMonitoringModeOn();
+
 
 	if (cmdLineParams->_alwaysOnTop)
 		::SendMessage(_hSelf, WM_COMMAND, IDM_VIEW_ALWAYSONTOP, 0);
@@ -193,75 +247,76 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 	}
 
 	if(cmdLineParams->isPointValid() && NppDarkMode::isEnabled())
-		setStartupBgColor(NppDarkMode::getBackgroundColor()); //draw dark background when opening Npp through cmd with position data
+		setStartupBgColor(NppDarkMode::getDlgBackgroundColor()); //draw dark background when opening Npp through cmd with position data
 
-	std::vector<wstring> fileNames;
-	std::vector<wstring> patterns;
+	std::vector<std::wstring> fileNames;
+	std::vector<std::wstring> patterns;
 	patterns.push_back(L"*.xml");
 
-	wstring nppDir = nppParams.getNppPath();
+	std::wstring nppDir = nppParams.getNppPath();
 
 	LocalizationSwitcher & localizationSwitcher = nppParams.getLocalizationSwitcher();
 	std::wstring localizationDir = nppDir;
 	pathAppend(localizationDir, L"localization\\");
 
 	_notepad_plus_plus_core.getMatchedFileNames(localizationDir.c_str(), 0, patterns, fileNames, false, false);
-	for (size_t i = 0, len = fileNames.size(); i < len; ++i)
-		localizationSwitcher.addLanguageFromXml(fileNames[i]);
+	for (const auto& fileName : fileNames)
+		localizationSwitcher.addLanguageFromXml(fileName);
 
 	fileNames.clear();
 	ThemeSwitcher & themeSwitcher = nppParams.getThemeSwitcher();
 
-	//  Get themes from both npp install themes dir and app data themes dir with the per user
+	//  Get themes from both npp install themes dir and user data themes dir (AppData, settingsDir, or cloud) with the per user
 	//  overriding default themes of the same name.
 
-	wstring appDataThemeDir = nppParams.isCloud() ? nppParams.getUserPath() : nppParams.getAppDataNppDir();
-	if (!appDataThemeDir.empty())
+	std::wstring userDataThemeDir = nppParams.getUserPath(); // getUserPath will always pick the right settingsDir/Cloud/AppData location
+	if (!userDataThemeDir.empty() && userDataThemeDir != nppDir)	
 	{
-		pathAppend(appDataThemeDir, L"themes\\");
-		_notepad_plus_plus_core.getMatchedFileNames(appDataThemeDir.c_str(), 0, patterns, fileNames, false, false);
-		for (size_t i = 0, len = fileNames.size() ; i < len ; ++i)
+		// append files from userDataThemeDir, unless it matches nppDir (which means the themes are already in the internal structure)
+		pathAppend(userDataThemeDir, L"themes\\");
+		_notepad_plus_plus_core.getMatchedFileNames(userDataThemeDir.c_str(), 0, patterns, fileNames, false, false);
+		for (const auto& fileName: fileNames)
 		{
-			themeSwitcher.addThemeFromXml(fileNames[i]);
+			themeSwitcher.addThemeFromXml(fileName);
 		}
 	}
 
 	fileNames.clear();
 
-	wstring nppThemeDir = nppDir.c_str(); // <- should use the pointer to avoid the constructor of copy
+	std::wstring nppThemeDir = nppDir; // <- should use the pointer to avoid the constructor of copy
 	pathAppend(nppThemeDir, L"themes\\");
 
 	// Set theme directory to their installation directory
 	themeSwitcher.setThemeDirPath(nppThemeDir);
 
 	_notepad_plus_plus_core.getMatchedFileNames(nppThemeDir.c_str(), 0, patterns, fileNames, false, false);
-	for (size_t i = 0, len = fileNames.size(); i < len ; ++i)
+	for (const auto& fileName : fileNames)
 	{
-		wstring themeName( themeSwitcher.getThemeFromXmlFileName(fileNames[i].c_str()) );
+		std::wstring themeName( themeSwitcher.getThemeFromXmlFileName(fileName.c_str()) );
 		if (!themeSwitcher.themeNameExists(themeName.c_str()))
 		{
-			themeSwitcher.addThemeFromXml(fileNames[i]);
+			themeSwitcher.addThemeFromXml(fileName);
 			
-			if (!appDataThemeDir.empty())
+			if (!userDataThemeDir.empty() && userDataThemeDir != nppDir)
 			{
-				wstring appDataThemePath = appDataThemeDir;
+				std::wstring userDataThemePath = userDataThemeDir;
 
-				if (!doesDirectoryExist(appDataThemePath.c_str()))
+				if (!doesDirectoryExist(userDataThemePath.c_str()))
 				{
-					::CreateDirectory(appDataThemePath.c_str(), NULL);
+					::CreateDirectory(userDataThemePath.c_str(), NULL);
 				}
 
-				wchar_t* fn = PathFindFileName(fileNames[i].c_str());
-				pathAppend(appDataThemePath, fn);
-				themeSwitcher.addThemeStylerSavePath(fileNames[i], appDataThemePath);
+				wchar_t* fn = PathFindFileName(fileName.c_str());
+				pathAppend(userDataThemePath, fn);
+				themeSwitcher.addThemeStylerSavePath(fileName, userDataThemePath);
 			}
 		}
 	}
 
 	if (NppDarkMode::isWindowsModeEnabled())
 	{
-		wstring themePath;
-		wstring xmlFileName = NppDarkMode::getThemeName();
+		std::wstring themePath;
+		std::wstring xmlFileName = NppDarkMode::getThemeName();
 		if (!xmlFileName.empty())
 		{
 			if (!nppParams.isLocal() || nppParams.isCloud())
@@ -287,16 +342,22 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		{
 			nppGUI._themeName.assign(themePath);
 			nppParams.reloadStylers(themePath.c_str());
-			::SendMessage(_hSelf, WM_UPDATESCINTILLAS, 0, 0);
+			::SendMessage(_hSelf, WM_UPDATESCINTILLAS, TRUE, 0);
 		}
 	}
 
 	// Restore all dockable panels from the last session
-	for (size_t i = 0, len = _notepad_plus_plus_core._internalFuncIDs.size() ; i < len ; ++i)
-		::SendMessage(_hSelf, WM_COMMAND, _notepad_plus_plus_core._internalFuncIDs[i], 0);
+	for (size_t i = 0, len = _notepad_plus_plus_core._internalFuncIDs.size(); i < len; ++i)
+	{
+		int id = _notepad_plus_plus_core._internalFuncIDs[i];
+		if (_notepad_plus_plus_core.isInternalPanel(id))
+		{
+			::SendMessage(_hSelf, WM_COMMAND, id, 0);
+		}
+	}
 
 	std::chrono::steady_clock::duration cmdlineParamsLoadingTime{};
-	std::vector<wstring> fns;
+	std::vector<std::wstring> fns;
 	if (cmdLine)
 	{
 		std::chrono::steady_clock::time_point cmdlineParamsLoadingStartTP = std::chrono::steady_clock::now();
@@ -308,7 +369,7 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 	// To avoid dockable panel toggle problem.
 	if (cmdLineParams->_openFoldersAsWorkspace)
 	{
-		wstring emptyStr;
+		std::wstring emptyStr;
 		_notepad_plus_plus_core.launchFileBrowser(fns, emptyStr, true);
 	}
 	::SendMessage(_hSelf, WM_ACTIVATE, WA_ACTIVE, 0);
@@ -320,6 +381,8 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 	::SendMessage(_hSelf, NPPM_INTERNAL_ENABLECHANGEHISTORY, 0, 0);
 
 	::SendMessage(_hSelf, NPPM_INTERNAL_LINECUTCOPYWITHOUTSELECTION, 0, 0);
+
+	::SendMessage(_hSelf, NPPM_INTERNAL_DISABLESELECTEDTEXTDRAGDROP, 0, 0);
 
 	if (nppGUI._newDocDefaultSettings._addNewDocumentOnStartup && nppGUI._rememberLastSession)
 	{
@@ -360,28 +423,32 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 
 			_notepad_plus_plus_core.showQuote(&_quoteParams);
 		}
-		else if (cmdLineParams->_quoteType == 2) // content drom file
+		else if (cmdLineParams->_quoteType == 2) // content from file
 		{
 			if (doesFileExist(cmdLineParams->_easterEggName.c_str()))
 			{
-				std::string content = getFileContent(cmdLineParams->_easterEggName.c_str());
-				WcharMbcsConvertor& wmc = WcharMbcsConvertor::getInstance();
-				_userQuote = wmc.char2wchar(content.c_str(), SC_CP_UTF8);
-				if (!_userQuote.empty())
+				bool bLoadingFailed = false;
+				std::string content = getFileContent(cmdLineParams->_easterEggName.c_str(), &bLoadingFailed);
+				if (!bLoadingFailed)
 				{
-					_quoteParams.reset();
-					_quoteParams._quote = _userQuote.c_str();
-					_quoteParams._quoter = L"Anonymous #999";
-					_quoteParams._shouldBeTrolling = false;
-					_quoteParams._lang = cmdLineParams->_langType;
-					if (cmdLineParams->_ghostTypingSpeed == 1)
-						_quoteParams._speed = QuoteParams::slow;
-					else if (cmdLineParams->_ghostTypingSpeed == 2)
-						_quoteParams._speed = QuoteParams::rapid;
-					else if (cmdLineParams->_ghostTypingSpeed == 3)
-						_quoteParams._speed = QuoteParams::speedOfLight;
+					WcharMbcsConvertor& wmc = WcharMbcsConvertor::getInstance();
+					_userQuote = wmc.char2wchar(content.c_str(), SC_CP_UTF8);
+					if (!_userQuote.empty())
+					{
+						_quoteParams.reset();
+						_quoteParams._quote = _userQuote.c_str();
+						_quoteParams._quoter = L"Anonymous #999";
+						_quoteParams._shouldBeTrolling = false;
+						_quoteParams._lang = cmdLineParams->_langType;
+						if (cmdLineParams->_ghostTypingSpeed == 1)
+							_quoteParams._speed = QuoteParams::slow;
+						else if (cmdLineParams->_ghostTypingSpeed == 2)
+							_quoteParams._speed = QuoteParams::rapid;
+						else if (cmdLineParams->_ghostTypingSpeed == 3)
+							_quoteParams._speed = QuoteParams::speedOfLight;
 
-					_notepad_plus_plus_core.showQuote(&_quoteParams);
+						_notepad_plus_plus_core.showQuote(&_quoteParams);
+					}
 				}
 			}
 		}
@@ -396,14 +463,19 @@ void Notepad_plus_Window::init(HINSTANCE hInst, HWND parent, const wchar_t *cmdL
 		wss << L"Last session loading: " << std::chrono::hh_mm_ss{ std::chrono::duration_cast<std::chrono::milliseconds>(sessionLoadingTime) } << std::endl;
 		wss << L"Command line params handling: " << std::chrono::hh_mm_ss{ std::chrono::duration_cast<std::chrono::milliseconds>(cmdlineParamsLoadingTime) } << std::endl;
 		wss << L"Total loading time: " << std::chrono::hh_mm_ss{ std::chrono::duration_cast<std::chrono::milliseconds>(nppInitTime + g_pluginsLoadingTime + sessionLoadingTime + cmdlineParamsLoadingTime) };
-		::MessageBoxW(NULL, wss.str().c_str(), L"Notepad++ loading time (hh:mm:ss.ms)", MB_OK);
+		NppDarkMode::darkMessageBoxW(nullptr, wss.str().c_str(), L"Notepad++ loading time (hh:mm:ss.ms)", MB_OK);
+	}
+
+	if (cmdLineParams->_displayCmdLineArgs)
+	{
+		_notepad_plus_plus_core.command(IDM_CMDLINEARGUMENTS);
 	}
 
 	bool isSnapshotMode = nppGUI.isSnapshotMode();
 	if (isSnapshotMode)
 	{
 		_notepad_plus_plus_core.checkModifiedDocument(false);
-		// Lauch backup task
+		// Launch backup task
 		_notepad_plus_plus_core.launchDocumentBackupTask();
 	}
 

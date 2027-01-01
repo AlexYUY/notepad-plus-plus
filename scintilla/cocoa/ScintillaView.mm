@@ -12,6 +12,7 @@
 
 #include <cmath>
 
+#include <string>
 #include <string_view>
 #include <vector>
 #include <optional>
@@ -237,15 +238,7 @@ static NSCursor *cursorFromEnum(Window::Cursor cursor) {
 		trackingArea = nil;
 		mMarkedTextRange = NSMakeRange(NSNotFound, 0);
 
-		if (@available(macOS 10.13, *)) {
-			[self registerForDraggedTypes: @[NSPasteboardTypeString, ScintillaRecPboardType, NSPasteboardTypeFileURL]];
-		} else {
-			// Use old deprecated type
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-			[self registerForDraggedTypes: @[NSPasteboardTypeString, ScintillaRecPboardType, NSFilenamesPboardType]];
-#pragma clang diagnostic pop
-		}
+		[self registerForDraggedTypes: @[NSPasteboardTypeString, ScintillaRecPboardType, NSPasteboardTypeFileURL]];
 
 		// Set up accessibility in the text role
 		if ([self respondsToSelector: @selector(setAccessibilityElement:)]) {
@@ -331,16 +324,19 @@ static NSCursor *cursorFromEnum(Window::Cursor cursor) {
 		return;
 	}
 
-	const NSRect *rects;
+	NSRect rectUnion {};
+	const NSRect *rects {};
 	NSInteger nRects = 0;
 	[self getRectsBeingDrawn: &rects count: &nRects];
 	if (nRects > 0) {
-		NSRect rectUnion = rects[0];
-		for (int i=0; i<nRects; i++) {
+		rectUnion = rects[0];
+		for (int i=1; i<nRects; i++) {
 			rectUnion = NSUnionRect(rectUnion, rects[i]);
 		}
-		mOwner.backend->WillDraw(rectUnion);
+	} else {
+		rectUnion = mOwner.scrollView.contentView.bounds;
 	}
+	mOwner.backend->WillDraw(rectUnion);
 	[super viewWillDraw];
 }
 
@@ -1352,17 +1348,7 @@ static NSCursor *cursorFromEnum(Window::Cursor cursor) {
  * (like clearing all marks and setting new ones etc.).
  */
 - (void) suspendDrawing: (BOOL) suspend {
-	if (@available(macOS 10.14, *)) {
-		// Don't try where deprecated
-	} else {
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-		if (suspend)
-			[self.window disableFlushWindow];
-		else
-			[self.window enableFlushWindow];
-#pragma GCC diagnostic pop
-	}
+	// Don't try since deprecated
 }
 
 //--------------------------------------------------------------------------------------------------

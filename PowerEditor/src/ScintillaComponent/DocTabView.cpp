@@ -15,26 +15,26 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
-
 #include "DocTabView.h"
+
+#include <windows.h>
+
+#include <cwchar>
+
+#include "Buffer.h"
+#include "NppConstants.h"
+#include "Parameters.h"
 #include "ScintillaEditView.h"
+#include "TabBar.h"
+#include "resource.h"
 
-#ifndef _WIN32_IE
-#define _WIN32_IE	0x0600
-#endif //_WIN32_IE
+static constexpr int docTabIconIDs[] = { IDI_SAVED_ICON, IDI_UNSAVED_ICON, IDI_READONLY_ICON, IDI_READONLYSYS_ICON, IDI_MONITORING_ICON };
+static constexpr int docTabIconIDs_darkMode[] = { IDI_SAVED_DM_ICON, IDI_UNSAVED_DM_ICON, IDI_READONLY_DM_ICON, IDI_READONLYSYS_DM_ICON, IDI_MONITORING_DM_ICON };
+static constexpr int docTabIconIDs_alt[] = { IDI_SAVED_ALT_ICON, IDI_UNSAVED_ALT_ICON, IDI_READONLY_ALT_ICON, IDI_READONLYSYS_ALT_ICON, IDI_MONITORING_ICON };
 
-bool DocTabView::_hideTabBarStatus = false;
-
-
-int docTabIconIDs[] = { IDI_SAVED_ICON,  IDI_UNSAVED_ICON,  IDI_READONLY_ICON,  IDI_MONITORING_ICON };
-int docTabIconIDs_darkMode[] = { IDI_SAVED_DM_ICON,  IDI_UNSAVED_DM_ICON,  IDI_READONLY_DM_ICON,  IDI_MONITORING_DM_ICON };
-int docTabIconIDs_alt[] = { IDI_SAVED_ALT_ICON, IDI_UNSAVED_ALT_ICON, IDI_READONLY_ALT_ICON, IDI_MONITORING_ICON };
-
-
-
-void DocTabView::init(HINSTANCE hInst, HWND parent, ScintillaEditView* pView, unsigned char indexChoice)
+void DocTabView::init(HINSTANCE hInst, HWND parent, ScintillaEditView* pView, unsigned char indexChoice, unsigned char buttonsStatus)
 {
-	TabBarPlus::init(hInst, parent);
+	TabBarPlus::init(hInst, parent, false, false, buttonsStatus);
 	_pView = pView;
 
 	createIconSets();
@@ -68,7 +68,7 @@ void DocTabView::addBuffer(BufferID buffer)
 		return;
 	if (getIndexByBuffer(buffer) != -1)	//no duplicates
 		return;
-	Buffer * buf = MainFileManager.getBufferByID(buffer);
+	const Buffer* buf = FileManager::getBufferByID(buffer);
 	TCITEM tie{};
 	tie.mask = TCIF_TEXT | TCIF_IMAGE | TCIF_PARAM;
 
@@ -76,7 +76,7 @@ void DocTabView::addBuffer(BufferID buffer)
 	if (_hasImgLst)
 		index = 0;
 	tie.iImage = index;
-	tie.pszText = const_cast<wchar_t *>(buf->getFileName());
+	tie.pszText = const_cast<wchar_t*>(buf->getCompactFileName());
 	tie.lParam = reinterpret_cast<LPARAM>(buffer);
 	::SendMessage(_hSelf, TCM_INSERTITEM, _nbItem++, reinterpret_cast<LPARAM>(&tie));
 	bufferUpdated(buf, BufferChangeMask);
@@ -87,7 +87,7 @@ void DocTabView::addBuffer(BufferID buffer)
 void DocTabView::closeBuffer(BufferID buffer)
 {
 	int indexToClose = getIndexByBuffer(buffer);
-	deletItemAt((size_t)indexToClose);
+	deletItemAt(static_cast<size_t>(indexToClose));
 	::SendMessage(_hParent, WM_SIZE, 0, 0);
 }
 
@@ -96,9 +96,12 @@ void DocTabView::setIndividualTabColour(BufferID bufferId, int colorId)
 	bufferId->setDocColorId(colorId);
 }
 
-int DocTabView::getIndividualTabColour(int tabIndex)
+int DocTabView::getIndividualTabColourId(int tabIndex)
 {
 	BufferID bufferId = getBufferByIndex(tabIndex);
+	if (!bufferId)
+		return -1;
+
 	return bufferId->getDocColorId();
 }
 
@@ -129,8 +132,8 @@ BufferID DocTabView::findBufferByName(const wchar_t * fullfilename) //-1 if not 
 	{
 		::SendMessage(_hSelf, TCM_GETITEM, i, reinterpret_cast<LPARAM>(&tie));
 		BufferID id = reinterpret_cast<BufferID>(tie.lParam);
-		Buffer * buf = MainFileManager.getBufferByID(id);
-		if (wcsicmp(fullfilename, buf->getFullPathName()) == 0)
+		const Buffer* buf = FileManager::getBufferByID(id);
+		if (_wcsicmp(fullfilename, buf->getFullPathName()) == 0)
 		{
 			return id;
 		}
@@ -165,7 +168,7 @@ BufferID DocTabView::getBufferByIndex(size_t index)
 }
 
 
-void DocTabView::bufferUpdated(Buffer * buffer, int mask)
+void DocTabView::bufferUpdated(const Buffer* buffer, int mask)
 {
 	int index = getIndexByBuffer(buffer->getID());
 	if (index == -1)
@@ -178,45 +181,35 @@ void DocTabView::bufferUpdated(Buffer * buffer, int mask)
 	if (mask & BufferChangeReadonly || mask & BufferChangeDirty)
 	{
 		tie.mask |= TCIF_IMAGE;
-		tie.iImage = buffer->isDirty()?UNSAVED_IMG_INDEX:SAVED_IMG_INDEX;
-		if (buffer->isMonitoringOn())
-		{
-			tie.iImage = MONITORING_IMG_INDEX;
-		}
-		else if (buffer->isReadOnly())
-		{
-			tie.iImage = REDONLY_IMG_INDEX;
-		}
+		tie.iImage = buffer->getIconStatusIdx();
 	}
 
 	//We must make space for the added ampersand characters.
-	wchar_t encodedLabel[2 * MAX_PATH] = { '\0' };
+	std::wstring encodedLabel;
 
 	if (mask & BufferChangeFilename)
 	{
-		tie.mask |= TCIF_TEXT;
-		tie.pszText = encodedLabel;
+		const wchar_t* in = buffer->getCompactFileName();
 
+		//This code will read in one character at a time and duplicate every first ampersand(&).
+		//ex. If input is "test & test && test &&&" then output will be "test && test &&& test &&&&".
+		//Tab's caption must be encoded like this because otherwise tab control would make tab too small or too big for the text.
+		while (*in != 0)
 		{
-			const wchar_t* in = buffer->getFileName();
-			wchar_t* out = encodedLabel;
-
-			//This code will read in one character at a time and duplicate every first ampersand(&).
-			//ex. If input is "test & test && test &&&" then output will be "test && test &&& test &&&&".
-			//Tab's caption must be encoded like this because otherwise tab control would make tab too small or too big for the text.
-
-			while (*in != 0)
 			if (*in == '&')
 			{
-				*out++ = '&';
-				*out++ = '&';
+				encodedLabel += L"&&";
 				while (*(++in) == '&')
-					*out++ = '&';
+					encodedLabel += L'&';
 			}
 			else
-				*out++ = *in++;
-			*out = '\0';
+			{
+				encodedLabel += *in++;
+			}
 		}
+
+		tie.mask |= TCIF_TEXT;
+		tie.pszText = encodedLabel.data();
 	}
 
 	::SendMessage(_hSelf, TCM_SETITEM, index, reinterpret_cast<LPARAM>(&tie));
@@ -238,7 +231,7 @@ void DocTabView::setBuffer(size_t index, BufferID id)
 	tie.mask = TCIF_PARAM;
 	::SendMessage(_hSelf, TCM_SETITEM, index, reinterpret_cast<LPARAM>(&tie));
 
-	bufferUpdated(MainFileManager.getBufferByID(id), BufferChangeMask);	//update tab, everything has changed
+	bufferUpdated(FileManager::getBufferByID(id), BufferChangeMask); //update tab, everything has changed
 
 	::SendMessage(_hParent, WM_SIZE, 0, 0);
 }
@@ -246,8 +239,10 @@ void DocTabView::setBuffer(size_t index, BufferID id)
 
 void DocTabView::reSizeTo(RECT & rc)
 {
-	int borderWidth = ((NppParameters::getInstance()).getSVP())._borderWidth;
-	if (_hideTabBarStatus)
+	NppParameters& nppParam = NppParameters::getInstance();
+	int borderWidth = nppParam.getSVP()._borderWidth;
+	const NppGUI& nppGUI = nppParam.getNppGUI();
+	if (nppGUI._tabStatus & TAB_HIDE)
 	{
 		RECT rcTmp = rc;
 		TabBar::reSizeTo(rcTmp);
@@ -264,4 +259,3 @@ void DocTabView::reSizeTo(RECT & rc)
 	}
 	SendMessage(_hParent, NPPM_INTERNAL_UPDATECLICKABLELINKS, reinterpret_cast<WPARAM>(_pView), 0);
 }
-

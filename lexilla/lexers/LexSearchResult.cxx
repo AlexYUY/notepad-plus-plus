@@ -21,7 +21,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <vector>
@@ -194,4 +193,4 @@ static void FoldSearchResultDoc(Sci_PositionU startPos, Sci_Position length, int
 	styler.SetLevel(lineCurrent, SC_FOLDLEVELBASE);
 }
 
-LexerModule lmSearchResult(SCLEX_SEARCHRESULT, ColouriseSearchResultDoc, "searchResult", FoldSearchResultDoc, emptyWordListDesc);
+extern const LexerModule lmSearchResult(SCLEX_SEARCHRESULT, ColouriseSearchResultDoc, "searchResult", FoldSearchResultDoc, emptyWordListDesc);

@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cassert>
 #include <cstring>
-#include <cctype>
 
 #include <string>
 #include <string_view>
@@ -40,17 +39,17 @@ namespace {
 
 bool IsAWordChar(int ch, bool sqlAllowDottedWord) noexcept {
 	if (!sqlAllowDottedWord)
-		return (ch < 0x80) && (isalnum(ch) || ch == '_');
+		return (ch < 0x80) && (IsAlphaNumeric(ch) || ch == '_');
 	else
-		return (ch < 0x80) && (isalnum(ch) || ch == '_' || ch == '.');
+		return (ch < 0x80) && (IsAlphaNumeric(ch) || ch == '_' || ch == '.');
 }
 
 bool IsAWordStart(int ch) noexcept {
-	return (ch < 0x80) && (isalpha(ch) || ch == '_');
+	return (ch < 0x80) && (IsUpperOrLowerCase(ch) || ch == '_');
 }
 
 bool IsADoxygenChar(int ch) noexcept {
-	return (islower(ch) || ch == '$' || ch == '@' ||
+	return (IsLowerCase(ch) || ch == '$' || ch == '@' ||
 	        ch == '\\' || ch == '&' || ch == '<' ||
 	        ch == '>' || ch == '#' || ch == '{' ||
 	        ch == '}' || ch == '[' || ch == ']');
@@ -60,8 +59,18 @@ bool IsANumberChar(int ch, int chPrev) noexcept {
 	// Not exactly following number definition (several dots are seen as OK, etc.)
 	// but probably enough in most cases.
 	return (ch < 0x80) &&
-	       (isdigit(ch) || toupper(ch) == 'E' ||
-	        ch == '.' || ((ch == '-' || ch == '+') && chPrev < 0x80 && toupper(chPrev) == 'E'));
+	       (IsADigit(ch) || MakeUpperCase(ch) == 'E' ||
+	        ch == '.' || ((ch == '-' || ch == '+') && chPrev < 0x80 && MakeUpperCase(chPrev) == 'E'));
+}
+
+constexpr int GetQuoteComplement(int ch) noexcept {
+	switch (ch) {
+	case '<': return '>';
+	case '(': return ')';
+	case '{': return '}';
+	case '[': return ']';
+	default: return ch;
+	}
 }
 
 typedef unsigned int sql_state_t;
@@ -72,7 +81,7 @@ public :
 		sqlStatement.Set(lineNumber, sqlStatesLine);
 	}
 
-	sql_state_t IgnoreWhen (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IgnoreWhen (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_IGNORE_WHEN;
 		else
@@ -81,7 +90,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoCondition (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoCondition (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_INTO_CONDITION;
 		else
@@ -90,7 +99,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoExceptionBlock (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoExceptionBlock (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_INTO_EXCEPTION;
 		else
@@ -99,7 +108,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoDeclareBlock (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoDeclareBlock (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_INTO_DECLARE;
 		else
@@ -108,7 +117,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoMergeStatement (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoMergeStatement (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_MERGE_STATEMENT;
 		else
@@ -117,7 +126,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t CaseMergeWithoutWhenFound (sql_state_t sqlStatesLine, bool found) {
+	sql_state_t CaseMergeWithoutWhenFound (sql_state_t sqlStatesLine, bool found) noexcept {
 		if (found)
 			sqlStatesLine |= MASK_CASE_MERGE_WITHOUT_WHEN_FOUND;
 		else
@@ -125,7 +134,7 @@ public :
 
 		return sqlStatesLine;
 	}
-	sql_state_t IntoSelectStatementOrAssignment (sql_state_t sqlStatesLine, bool found) {
+	sql_state_t IntoSelectStatementOrAssignment (sql_state_t sqlStatesLine, bool found) noexcept {
 		if (found)
 			sqlStatesLine |= MASK_INTO_SELECT_STATEMENT_OR_ASSIGNEMENT;
 		else
@@ -133,21 +142,21 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t BeginCaseBlock (sql_state_t sqlStatesLine) {
+	sql_state_t BeginCaseBlock (sql_state_t sqlStatesLine) noexcept {
 		if ((sqlStatesLine & MASK_NESTED_CASES) < MASK_NESTED_CASES) {
 			sqlStatesLine++;
 		}
 		return sqlStatesLine;
 	}
 
-	sql_state_t EndCaseBlock (sql_state_t sqlStatesLine) {
+	sql_state_t EndCaseBlock (sql_state_t sqlStatesLine) noexcept {
 		if ((sqlStatesLine & MASK_NESTED_CASES) > 0) {
 			sqlStatesLine--;
 		}
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoCreateStatement (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoCreateStatement (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_INTO_CREATE;
 		else
@@ -156,7 +165,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoCreateViewStatement (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoCreateViewStatement (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_INTO_CREATE_VIEW;
 		else
@@ -165,7 +174,7 @@ public :
 		return sqlStatesLine;
 	}
 
-	sql_state_t IntoCreateViewAsStatement (sql_state_t sqlStatesLine, bool enable) {
+	sql_state_t IntoCreateViewAsStatement (sql_state_t sqlStatesLine, bool enable) noexcept {
 		if (enable)
 			sqlStatesLine |= MASK_INTO_CREATE_VIEW_AS_STATEMENT;
 		else
@@ -174,45 +183,45 @@ public :
 		return sqlStatesLine;
 	}
 
-	bool IsIgnoreWhen (sql_state_t sqlStatesLine) {
+	bool IsIgnoreWhen (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_IGNORE_WHEN) != 0;
 	}
 
-	bool IsIntoCondition (sql_state_t sqlStatesLine) {
+	bool IsIntoCondition (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_CONDITION) != 0;
 	}
 
-	bool IsIntoCaseBlock (sql_state_t sqlStatesLine) {
+	bool IsIntoCaseBlock (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_NESTED_CASES) != 0;
 	}
 
-	bool IsIntoExceptionBlock (sql_state_t sqlStatesLine) {
+	bool IsIntoExceptionBlock (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_EXCEPTION) != 0;
 	}
-	bool IsIntoSelectStatementOrAssignment (sql_state_t sqlStatesLine) {
+	bool IsIntoSelectStatementOrAssignment (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_SELECT_STATEMENT_OR_ASSIGNEMENT) != 0;
 	}
-	bool IsCaseMergeWithoutWhenFound (sql_state_t sqlStatesLine) {
+	bool IsCaseMergeWithoutWhenFound (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_CASE_MERGE_WITHOUT_WHEN_FOUND) != 0;
 	}
 
-	bool IsIntoDeclareBlock (sql_state_t sqlStatesLine) {
+	bool IsIntoDeclareBlock (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_DECLARE) != 0;
 	}
 
-	bool IsIntoMergeStatement (sql_state_t sqlStatesLine) {
+	bool IsIntoMergeStatement (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_MERGE_STATEMENT) != 0;
 	}
 
-	bool IsIntoCreateStatement (sql_state_t sqlStatesLine) {
+	bool IsIntoCreateStatement (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_CREATE) != 0;
 	}
 
-	bool IsIntoCreateViewStatement (sql_state_t sqlStatesLine) {
+	bool IsIntoCreateViewStatement (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_CREATE_VIEW) != 0;
 	}
 
-	bool IsIntoCreateViewAsStatement (sql_state_t sqlStatesLine) {
+	bool IsIntoCreateViewAsStatement (sql_state_t sqlStatesLine) noexcept {
 		return (sqlStatesLine & MASK_INTO_CREATE_VIEW_AS_STATEMENT) != 0;
 	}
 
@@ -359,14 +368,14 @@ public :
 		return new LexerSQL();
 	}
 private:
-	bool IsStreamCommentStyle(int style) {
+	bool IsStreamCommentStyle(int style) noexcept {
 		return style == SCE_SQL_COMMENT ||
 		       style == SCE_SQL_COMMENTDOC ||
 		       style == SCE_SQL_COMMENTDOCKEYWORD ||
 		       style == SCE_SQL_COMMENTDOCKEYWORDERROR;
 	}
 
-	bool IsCommentStyle (int style) {
+	bool IsCommentStyle (int style) noexcept {
 		switch (style) {
 		case SCE_SQL_COMMENT :
 		case SCE_SQL_COMMENTDOC :
@@ -397,6 +406,7 @@ private:
 	OptionsSQL options;
 	OptionSetSQL osSQL;
 	SQLStates sqlStates;
+	SparseState<int> qComplements;
 
 	WordList keywords1;
 	WordList keywords2;
@@ -437,7 +447,7 @@ Sci_Position SCI_METHOD LexerSQL::WordListSet(int n, const char *wl) {
 	}
 	Sci_Position firstModification = -1;
 	if (wordListN) {
-		if (wordListN->Set(wl)) {
+		if (wordListN->Set(wl, true)) {
 			firstModification = 0;
 		}
 	}
@@ -448,6 +458,8 @@ void SCI_METHOD LexerSQL::Lex(Sci_PositionU startPos, Sci_Position length, int i
 	LexAccessor styler(pAccess);
 	StyleContext sc(startPos, length, initStyle, styler);
 	int styleBeforeDCKeyword = SCE_SQL_DEFAULT;
+
+	int qComplement = qComplements.StartAt(sc.currentLine);
 
 	for (; sc.More(); sc.Forward()) {
 		// Determine if the current state should terminate.
@@ -532,7 +544,7 @@ void SCI_METHOD LexerSQL::Lex(Sci_PositionU startPos, Sci_Position length, int i
 			} else if (!IsADoxygenChar(sc.ch)) {
 				char s[100];
 				sc.GetCurrentLowered(s, sizeof(s));
-				if (!isspace(sc.ch) || !kw_pldoc.InList(s + 1)) {
+				if (!IsASpace(sc.ch) || !kw_pldoc.InList(s + 1)) {
 					sc.ChangeState(SCE_SQL_COMMENTDOCKEYWORDERROR);
 				}
 				sc.SetState(styleBeforeDCKeyword);
@@ -562,33 +574,10 @@ void SCI_METHOD LexerSQL::Lex(Sci_PositionU startPos, Sci_Position length, int i
 			}
 			break;
 		case SCE_SQL_QOPERATOR:
-			// Locate the unique Q operator character
-			sc.Complete();
-			char qOperator = 0x00;
-			for (Sci_Position styleStartPos = sc.currentPos; styleStartPos > 0; --styleStartPos) {
-				if (styler.StyleAt(styleStartPos - 1) != SCE_SQL_QOPERATOR) {
-					qOperator = styler.SafeGetCharAt(styleStartPos + 2);
-					break;
-				}
-			}
-
-			char qComplement = 0x00;
-
-			if (qOperator == '<') {
-				qComplement = '>';
-			} else if (qOperator == '(') {
-				qComplement = ')';
-			} else if (qOperator == '{') {
-				qComplement = '}';
-			} else if (qOperator == '[') {
-				qComplement = ']';
-			} else {
-				qComplement = qOperator;
-			}
-
 			if (sc.Match(qComplement, '\'')) {
 				sc.Forward();
 				sc.ForwardSetState(SCE_SQL_DEFAULT);
+				qComplements.Delete(sc.currentLine);
 			}
 			break;
 		}
@@ -598,6 +587,8 @@ void SCI_METHOD LexerSQL::Lex(Sci_PositionU startPos, Sci_Position length, int i
 			if (sc.Match('q', '\'') || sc.Match('Q', '\'')) {
 				sc.SetState(SCE_SQL_QOPERATOR);
 				sc.Forward();
+				qComplement = GetQuoteComplement(sc.chNext);
+				qComplements.Set(sc.currentLine, qComplement);
 			} else if (IsADigit(sc.ch) || (sc.ch == '.' && IsADigit(sc.chNext)) ||
 			          ((sc.ch == '-' || sc.ch == '+') && IsADigit(sc.chNext) && !IsADigit(sc.chPrev))) {
 				sc.SetState(SCE_SQL_NUMBER);
@@ -671,7 +662,7 @@ void SCI_METHOD LexerSQL::Fold(Sci_PositionU startPos, Sci_Position length, int 
 		}
 		lineCurrent = styler.GetLine(startPos);
 		if (lineCurrent > 0)
-			levelCurrent = styler.LevelAt(lineCurrent - 1) >> 16;
+			levelCurrent = FoldLevelStart(styler.LevelAt(lineCurrent - 1));
 	}
 	// And because folding ends at ';', keep going until we find one
 	// Otherwise if create ... view ... as is split over multiple
@@ -777,13 +768,13 @@ void SCI_METHOD LexerSQL::Fold(Sci_PositionU startPos, Sci_Position length, int 
 		// If new keyword (cannot trigger on elseif or nullif, does less tests)
 		if (style == SCE_SQL_WORD && stylePrev != SCE_SQL_WORD) {
 			constexpr int MAX_KW_LEN = 9;	// Maximum length of folding keywords
-			char s[MAX_KW_LEN + 2];
+			char s[MAX_KW_LEN + 2]{};
 			unsigned int j = 0;
 			for (; j < MAX_KW_LEN + 1; j++) {
 				if (!iswordchar(styler[i + j])) {
 					break;
 				}
-				s[j] = static_cast<char>(tolower(styler[i + j]));
+				s[j] = MakeLowerCase(styler[i + j]);
 			}
 			if (j == MAX_KW_LEN + 1) {
 				// Keyword too long, don't test it
@@ -947,15 +938,9 @@ void SCI_METHOD LexerSQL::Fold(Sci_PositionU startPos, Sci_Position length, int 
 			}
 		}
 		if (atEOL) {
-			const int levelUse = levelCurrent;
-			int lev = levelUse | levelNext << 16;
-			if (visibleChars == 0 && options.foldCompact)
-				lev |= SC_FOLDLEVELWHITEFLAG;
-			if (levelUse < levelNext)
-				lev |= SC_FOLDLEVELHEADERFLAG;
-			if (lev != styler.LevelAt(lineCurrent)) {
-				styler.SetLevel(lineCurrent, lev);
-			}
+			const int lev = FoldLevelForCurrentNext(levelCurrent, levelNext) |
+				FoldLevelFlags(levelCurrent, levelNext, visibleChars == 0 && options.foldCompact);
+			styler.SetLevelIfDifferent(lineCurrent, lev);
 			lineCurrent++;
 			levelCurrent = levelNext;
 			visibleChars = 0;
@@ -971,4 +956,4 @@ void SCI_METHOD LexerSQL::Fold(Sci_PositionU startPos, Sci_Position length, int 
 
 }
 
-LexerModule lmSQL(SCLEX_SQL, LexerSQL::LexerFactorySQL, "sql", sqlWordListDesc);
+extern const LexerModule lmSQL(SCLEX_SQL, LexerSQL::LexerFactorySQL, "sql", sqlWordListDesc);

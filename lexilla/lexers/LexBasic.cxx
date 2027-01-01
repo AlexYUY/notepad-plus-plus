@@ -22,7 +22,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 #include <string>
 #include <string_view>
@@ -66,31 +65,31 @@ static int character_classification[128] =
 };
 
 static bool IsSpace(int c) {
-	return c < 128 && (character_classification[c] & 1);
+	return IsASCII(c) && (character_classification[c] & 1);
 }
 
 static bool IsOperator(int c) {
-	return c < 128 && (character_classification[c] & 2);
+	return IsASCII(c) && (character_classification[c] & 2);
 }
 
 static bool IsIdentifier(int c) {
-	return c < 128 && (character_classification[c] & 4);
+	return IsASCII(c) && (character_classification[c] & 4);
 }
 
 static bool IsDigit(int c) {
-	return c < 128 && (character_classification[c] & 8);
+	return IsASCII(c) && (character_classification[c] & 8);
 }
 
 static bool IsHexDigit(int c) {
-	return c < 128 && (character_classification[c] & 16);
+	return IsASCII(c) && (character_classification[c] & 16);
 }
 
 static bool IsBinDigit(int c) {
-	return c < 128 && (character_classification[c] & 32);
+	return IsASCII(c) && (character_classification[c] & 32);
 }
 
 static bool IsLetter(int c) {
-	return c < 128 && (character_classification[c] & 64);
+	return IsASCII(c) && (character_classification[c] & 64);
 }
 
 static int LowerCase(int c)
@@ -566,8 +565,8 @@ void SCI_METHOD LexerBasic::Fold(Sci_PositionU startPos, Sci_Position length, in
 	}
 }
 
-LexerModule lmBlitzBasic(SCLEX_BLITZBASIC, LexerBasic::LexerFactoryBlitzBasic, "blitzbasic", blitzbasicWordListDesc);
+extern const LexerModule lmBlitzBasic(SCLEX_BLITZBASIC, LexerBasic::LexerFactoryBlitzBasic, "blitzbasic", blitzbasicWordListDesc);
 
-LexerModule lmPureBasic(SCLEX_PUREBASIC, LexerBasic::LexerFactoryPureBasic, "purebasic", purebasicWordListDesc);
+extern const LexerModule lmPureBasic(SCLEX_PUREBASIC, LexerBasic::LexerFactoryPureBasic, "purebasic", purebasicWordListDesc);
 
-LexerModule lmFreeBasic(SCLEX_FREEBASIC, LexerBasic::LexerFactoryFreeBasic, "freebasic", freebasicWordListDesc);
+extern const LexerModule lmFreeBasic(SCLEX_FREEBASIC, LexerBasic::LexerFactoryFreeBasic, "freebasic", freebasicWordListDesc);

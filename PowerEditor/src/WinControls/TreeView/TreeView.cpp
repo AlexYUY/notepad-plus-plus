@@ -15,44 +15,50 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
-
 #include "TreeView.h"
-#include "Parameters.h"
 
-using namespace std;
+#include <windows.h>
+
+#include <commctrl.h>
+
+#include <span>
+#include <string>
+
+#include "Common.h"
+#include "NppConstants.h"
+#include "NppDarkMode.h"
+#include "Parameters.h"
+#include "ToolBar.h"
+#include "Window.h"
+#include "dpiManagerV2.h"
 
 constexpr int g_treeviewItemPadding = 1;
-constexpr int g_treeviewIcoSize = 16;
 
-void TreeView::init(HINSTANCE hInst, HWND parent, int treeViewID)
+void TreeView::init(HINSTANCE hInst, HWND parent, UINT_PTR treeViewID)
 {
 	Window::init(hInst, parent);
-	_hSelf = ::GetDlgItem(parent, treeViewID);
 
-	const auto treeViewStyles = WS_HSCROLL | WS_TABSTOP | TVS_LINESATROOT\
-						| TVS_HASLINES | TVS_HASBUTTONS | TVS_SHOWSELALWAYS\
-						| TVS_EDITLABELS | TVS_INFOTIP;
+	static constexpr DWORD treeViewStyles = TVS_LINESATROOT | TVS_HASLINES | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | TVS_EDITLABELS | TVS_INFOTIP;
 
 	_hSelf = CreateWindowEx(0,
 							WC_TREEVIEW,
 							L"Tree View",
-							WS_CHILD | WS_BORDER | treeViewStyles,
+							WS_CHILD | WS_BORDER | WS_HSCROLL | WS_TABSTOP | treeViewStyles,
 							0,
 							0,
 							0,
 							0,
 							_hParent,
-							nullptr,
+							treeViewID == 0 ? nullptr : reinterpret_cast<HMENU>(treeViewID),
 							_hInst,
 							nullptr);
 
-	NppDarkMode::setTreeViewStyle(_hSelf);
+	NppDarkMode::setTreeViewStyle(_hSelf, true);
 
 	const int itemHeight = DPIManagerV2::scale(g_treeviewIcoSize + g_treeviewItemPadding * 2, _hParent);
 	TreeView_SetItemHeight(_hSelf, itemHeight);
 
-	constexpr UINT_PTR idSubclassTreeview = 1;
-	::SetWindowSubclass(_hSelf, staticProc, idSubclassTreeview, reinterpret_cast<DWORD_PTR>(this));
+	::SetWindowSubclass(_hSelf, staticProc, static_cast<UINT_PTR>(SubclassID::first), reinterpret_cast<DWORD_PTR>(this));
 }
 
 
@@ -64,43 +70,10 @@ void TreeView::destroy()
 	_hSelf = NULL;
 }
 
-LRESULT TreeView::runProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
-{
-	if (Message == TVM_EXPAND)
-	{
-		if (wParam & (TVE_COLLAPSE | TVE_EXPAND))
-		{
-			// If TVIS_EXPANDEDONCE flag is set, TVM_EXPAND messages do not generate
-			// TVN_ITEMEXPANDING or TVN_ITEMEXPANDED notifications.
-			// To reset the flag, you must send a TVM_EXPAND message
-			// with the TVE_COLLAPSE and TVE_COLLAPSERESET flags set.
-			// That in turn removes child items which is unwanted.
-			// Below is a workaround for that.
-			TVITEM tvItem{};
-			tvItem.hItem = reinterpret_cast<HTREEITEM>(lParam);
-			tvItem.mask = TVIF_STATE | TVIF_HANDLE | TVIF_PARAM;
-			tvItem.stateMask = TVIS_EXPANDEDONCE;
-			TreeView_GetItem(_hSelf, &tvItem);
-			// Check if a flag is set.
-			if (tvItem.state & TVIS_EXPANDEDONCE)
-			{
-				// If the flag is set, then manually notify parent that an item is collapsed/expanded
-				// so that it can change icon, etc.
-				NMTREEVIEW nmtv{};
-				nmtv.hdr.code = TVN_ITEMEXPANDED;
-				nmtv.hdr.hwndFrom = _hSelf;
-				nmtv.hdr.idFrom = 0;
-				nmtv.action = (wParam & TVE_COLLAPSE) ? TVE_COLLAPSE : TVE_EXPAND;
-				nmtv.itemNew.hItem = tvItem.hItem;
-				::SendMessage(_hParent, WM_NOTIFY, nmtv.hdr.idFrom, reinterpret_cast<LPARAM>(&nmtv));
-			}
-		}
-	}
-	return ::DefSubclassProc(hwnd, Message, wParam, lParam);
-}
-
 LRESULT TreeView::staticProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData)
 {
+	auto treeViewData = reinterpret_cast<TreeView*>(dwRefData);
+
 	switch (Message)
 	{
 		case WM_NCDESTROY:
@@ -109,15 +82,56 @@ LRESULT TreeView::staticProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lPar
 			break;
 		}
 
+		case WM_CTLCOLOREDIT:
+		{
+			if (NppDarkMode::isEnabled())
+			{
+				return NppDarkMode::onCtlColorCtrl(reinterpret_cast<HDC>(wParam));
+			}
+			break;
+		}
+
+		case TVM_EXPAND:
+		{
+			if (wParam & (TVE_COLLAPSE | TVE_EXPAND))
+			{
+				// If TVIS_EXPANDEDONCE flag is set, TVM_EXPAND messages do not generate
+				// TVN_ITEMEXPANDING or TVN_ITEMEXPANDED notifications.
+				// To reset the flag, you must send a TVM_EXPAND message
+				// with the TVE_COLLAPSE and TVE_COLLAPSERESET flags set.
+				// That in turn removes child items which is unwanted.
+				// Below is a workaround for that.
+				TVITEM tvItem{};
+				tvItem.hItem = reinterpret_cast<HTREEITEM>(lParam);
+				tvItem.mask = TVIF_STATE | TVIF_HANDLE | TVIF_PARAM;
+				tvItem.stateMask = TVIS_EXPANDEDONCE;
+				TreeView_GetItem(treeViewData->_hSelf, &tvItem);
+				// Check if a flag is set.
+				if (tvItem.state & TVIS_EXPANDEDONCE)
+				{
+					// If the flag is set, then manually notify parent that an item is collapsed/expanded
+					// so that it can change icon, etc.
+					NMTREEVIEW nmtv{};
+					nmtv.hdr.code = TVN_ITEMEXPANDED;
+					nmtv.hdr.hwndFrom = treeViewData->_hSelf;
+					nmtv.hdr.idFrom = 0;
+					nmtv.action = (wParam & TVE_COLLAPSE) ? TVE_COLLAPSE : TVE_EXPAND;
+					nmtv.itemNew.hItem = tvItem.hItem;
+					::SendMessage(treeViewData->_hParent, WM_NOTIFY, nmtv.hdr.idFrom, reinterpret_cast<LPARAM>(&nmtv));
+				}
+			}
+			break;
+		}
+
 		default:
 			break;
 	}
-	return reinterpret_cast<TreeView*>(dwRefData)->runProc(hwnd, Message, wParam, lParam);
+	return ::DefSubclassProc(hwnd, Message, wParam, lParam);
 }
 
 void TreeView::makeLabelEditable(bool toBeEnabled)
 {
-	DWORD dwNewStyle = (DWORD)GetWindowLongPtr(_hSelf, GWL_STYLE);
+	auto dwNewStyle = static_cast<DWORD>(::GetWindowLongPtrW(_hSelf, GWL_STYLE));
 	if (toBeEnabled)
 		dwNewStyle |= TVS_EDITLABELS;
 	else
@@ -154,7 +168,7 @@ LPARAM TreeView::getItemParam(HTREEITEM Item2Get) const
 	return tvItem.lParam;
 }
 
-wstring TreeView::getItemDisplayName(HTREEITEM Item2Set) const
+std::wstring TreeView::getItemDisplayName(HTREEITEM Item2Set) const
 {
 	if (!Item2Set)
 		return L"";
@@ -168,17 +182,38 @@ wstring TreeView::getItemDisplayName(HTREEITEM Item2Set) const
 	return tvItem.pszText;
 }
 
-bool TreeView::renameItem(HTREEITEM Item2Set, const wchar_t *newName)
+bool TreeView::renameItem(const HTREEITEM Item2Set, const wchar_t* newName)
 {
 	if (!Item2Set || !newName)
 		return false;
 
-	TVITEM tvItem{};
-	tvItem.hItem = Item2Set;
-	tvItem.mask = TVIF_TEXT;
-	tvItem.pszText = (LPWSTR)newName;
+	TVITEMW tvItem{};
 	tvItem.cchTextMax = MAX_PATH;
-	SendMessage(_hSelf, TVM_SETITEM, 0, reinterpret_cast<LPARAM>(&tvItem));
+	tvItem.mask = TVIF_TEXT;
+
+	// prevent multiplication of the same item
+	HTREEITEM hItem = nullptr;
+	HTREEITEM hParent = getParent(Item2Set);
+	if (!hParent)
+		hItem = getRoot(); // get current level 1st item, Item2Set is at the top/root level
+	else
+		hItem = getChildFrom(hParent); // get current level 1st item, Item2Set is a child node
+	while (hItem)
+	{
+		wchar_t textBuffer[MAX_PATH]{};
+		tvItem.hItem = hItem;
+		tvItem.pszText = textBuffer;
+		::SendMessageW(_hSelf, TVM_GETITEM, 0, reinterpret_cast<LPARAM>(&tvItem));
+		if (lstrcmpW(newName, tvItem.pszText) == 0)
+			return false; // a duplicity found, interrupting
+
+		hItem = getNextSibling(hItem); // next item to check
+	}
+
+	// ok, can rename
+	tvItem.hItem = Item2Set;
+	tvItem.pszText = const_cast<LPWSTR>(newName);
+	::SendMessageW(_hSelf, TVM_SETITEM, 0, reinterpret_cast<LPARAM>(&tvItem));
 	return true;
 }
 
@@ -188,7 +223,7 @@ HTREEITEM TreeView::addItem(const wchar_t *itemName, HTREEITEM hParentItem, int 
 	tvi.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_PARAM;
 
 	// Set the item label.
-	tvi.pszText = (LPTSTR)itemName;
+	tvi.pszText = const_cast<wchar_t*>(itemName);
 	tvi.cchTextMax = MAX_PATH;
 
 	// Set icon
@@ -281,33 +316,95 @@ HTREEITEM TreeView::searchSubItemByName(const wchar_t *itemName, HTREEITEM hPare
 	return nullptr;
 }
 
-bool TreeView::setImageList(std::vector<int> imageIds, int imgSize)
+bool TreeView::setImageList(std::span<const int> imageIds, int imgSize)
 {
 	const int nbImage = static_cast<int>(imageIds.size());
 	if (imgSize <= 0)
 		imgSize = g_treeviewIcoSize;
 
 	// Creation of image list
-	int dpiImgSize = DPIManagerV2::scale(imgSize, _hParent);
-	if ((_hImaLst = ::ImageList_Create(dpiImgSize, dpiImgSize, ILC_COLOR32 | ILC_MASK, nbImage, 0)) == nullptr)
-		return false;
+	const int dpiImgSize = DPIManagerV2::scale(imgSize, _hParent);
 
-	// Add the ico into the list
-	for (const int& id : imageIds)
+	NppParameters& nppParam = NppParameters::getInstance();
+	const bool useStdIcons = nppParam.getNppGUI()._tbIconInfo._tbIconSet == TB_STANDARD;
+	const auto tvStyle = useStdIcons ? NppDarkMode::TreeViewStyle::classic : NppDarkMode::getTreeViewStyle();
+
+	if (_hImaLst != nullptr)
+	{
+		int prevImageSize = 0;
+		::ImageList_GetIconSize(_hImaLst, &prevImageSize, nullptr);
+		if (prevImageSize == dpiImgSize && _tvStyleType == tvStyle)
+		{
+			return false;
+		}
+	}
+
+	HIMAGELIST hImgLstNew = ::ImageList_Create(dpiImgSize, dpiImgSize, ILC_COLOR32 | ILC_MASK, nbImage, 0);
+	if (hImgLstNew == nullptr)
+	{
+		return false;
+	}
+
+	for (const int id : imageIds)
 	{
 		HICON hIcon = nullptr;
 		DPIManagerV2::loadIcon(_hInst, MAKEINTRESOURCE(id), dpiImgSize, dpiImgSize, &hIcon, LR_LOADMAP3DCOLORS | LR_LOADTRANSPARENT);
-		if (hIcon == nullptr)
-			return false;
 
-		::ImageList_AddIcon(_hImaLst, hIcon);
+		if (hIcon == nullptr)
+		{
+			::ImageList_Destroy(hImgLstNew);
+			return false;
+		}
+
+		const int icoIdx = ::ImageList_AddIcon(hImgLstNew, hIcon);
 		::DestroyIcon(hIcon);
+		if (icoIdx == -1)
+		{
+			::ImageList_Destroy(hImgLstNew);
+			return false;
+		}
 	}
 
 	// Set image list to the tree view
-	TreeView_SetImageList(_hSelf, _hImaLst, TVSIL_NORMAL);
+	HIMAGELIST hImgLstOld = TreeView_SetImageList(_hSelf, hImgLstNew, TVSIL_NORMAL);
+	_hImaLst = hImgLstNew;
+	_tvStyleType = tvStyle;
+
+	if (hImgLstOld != nullptr && hImgLstOld != hImgLstNew)
+	{
+		::ImageList_Destroy(hImgLstOld);
+	}
 
 	return true;
+}
+
+std::span<const int> TreeView::getImageIds(std::span<const int> stdIds, std::span<const int> darkIds, std::span<const int> lightIds)
+{
+	NppParameters& nppParam = NppParameters::getInstance();
+	const bool useStdIcons = nppParam.getNppGUI()._tbIconInfo._tbIconSet == TB_STANDARD;
+	if (useStdIcons)
+	{
+		return stdIds;
+	}
+
+	switch (NppDarkMode::getTreeViewStyle())
+	{
+		case NppDarkMode::TreeViewStyle::light:
+		{
+			return lightIds;
+		}
+
+		case NppDarkMode::TreeViewStyle::dark:
+		{
+			return darkIds;
+		}
+
+		case NppDarkMode::TreeViewStyle::classic:
+		{
+			return stdIds;
+		}
+	}
+	return stdIds;
 }
 
 void TreeView::cleanSubEntries(HTREEITEM hTreeItem)
@@ -398,9 +495,7 @@ void TreeView::beginDrag(NMTREEVIEW* tv)
 void TreeView::dragItem(HWND parentHandle, int x, int y)
 {
 	// convert the dialog coords to control coords
-	POINT point{};
-	point.x = (SHORT)x;
-	point.y = (SHORT)y;
+	POINT point{ .x = x, .y = y };
 	::ClientToScreen(parentHandle, &point);
 	::ScreenToClient(_hSelf, &point);
 
@@ -490,12 +585,9 @@ bool TreeView::isDescendant(HTREEITEM targetItem, HTREEITEM draggedItem)
 	return isDescendant(parent, draggedItem);
 }
 
-bool TreeView::isParent(HTREEITEM targetItem, HTREEITEM draggedItem)
+bool TreeView::isParent(HTREEITEM targetItem, HTREEITEM draggedItem) const
 {
-	HTREEITEM parent = getParent(draggedItem);
-	if (parent == targetItem)
-		return true;
-	return false;
+	return getParent(draggedItem) == targetItem;
 }
 
 void TreeView::moveTreeViewItem(HTREEITEM draggedItem, HTREEITEM targetItem)
@@ -510,7 +602,7 @@ void TreeView::moveTreeViewItem(HTREEITEM draggedItem, HTREEITEM targetItem)
 
 	TVINSERTSTRUCT tvInsertStruct{};
 	tvInsertStruct.item = tvDraggingItem;
-	tvInsertStruct.hInsertAfter = (HTREEITEM)TVI_LAST;
+	tvInsertStruct.hInsertAfter = TVI_LAST;
 	tvInsertStruct.hParent = targetItem;
 
 	HTREEITEM hTreeParent = reinterpret_cast<HTREEITEM>(::SendMessage(_hSelf, TVM_INSERTITEM, 0, reinterpret_cast<LPARAM>(&tvInsertStruct)));
@@ -541,7 +633,7 @@ bool TreeView::swapTreeViewItem(HTREEITEM itemGoDown, HTREEITEM itemGoUp)
 
 	// get previous and next for both items with () function
 	HTREEITEM itemTop = getPrevSibling(itemGoDown);
-	itemTop = itemTop?itemTop:(HTREEITEM)TVI_FIRST;
+	itemTop = itemTop?itemTop:TVI_FIRST;
 	HTREEITEM parentGoDown = getParent(itemGoDown);
 	HTREEITEM parentGoUp = getParent(itemGoUp);
 
@@ -632,7 +724,7 @@ bool TreeView::canDragOut(HTREEITEM targetItem)
 
 
 
-bool TreeView::searchLeafAndBuildTree(const TreeView & tree2Build, const wstring & text2Search, int index2Search)
+bool TreeView::searchLeafAndBuildTree(const TreeView& tree2Build, const std::wstring& text2Search, int index2Search)
 {
 	//tree2Build.removeAllItems();
 	//HTREEITEM root = getRoot();
@@ -640,7 +732,7 @@ bool TreeView::searchLeafAndBuildTree(const TreeView & tree2Build, const wstring
 	return searchLeafRecusivelyAndBuildTree(tree2Build.getRoot(), text2Search, index2Search, getRoot());
 }
 
-bool TreeView::searchLeafRecusivelyAndBuildTree(HTREEITEM tree2Build, const wstring & text2Search, int index2Search, HTREEITEM tree2Search)
+bool TreeView::searchLeafRecusivelyAndBuildTree(HTREEITEM tree2Build, const std::wstring& text2Search, int index2Search, HTREEITEM tree2Search)
 {
 	if (!tree2Search)
 		return false;
@@ -655,11 +747,11 @@ bool TreeView::searchLeafRecusivelyAndBuildTree(HTREEITEM tree2Build, const wstr
 
 	if (tvItem.iImage == index2Search)
 	{
-		wstring itemNameUpperCase = stringToUpper(tvItem.pszText);
-		wstring text2SearchUpperCase = stringToUpper(text2Search);
+		std::wstring itemNameUpperCase = stringToUpper(tvItem.pszText);
+		std::wstring text2SearchUpperCase = stringToUpper(text2Search);
 
 		size_t res = itemNameUpperCase.find(text2SearchUpperCase);
-		if (res != wstring::npos)
+		if (res != std::wstring::npos)
 		{
 			TVINSERTSTRUCT tvInsertStruct{};
 			tvInsertStruct.item = tvItem;
@@ -699,7 +791,7 @@ bool TreeView::retrieveFoldingStateTo(TreeStateNode & treeState2Construct, HTREE
 
 	if (tvItem.lParam)
 	{
-		treeState2Construct._extraData = *((wstring *)tvItem.lParam);
+		treeState2Construct._extraData = *(reinterpret_cast<std::wstring*>(tvItem.lParam));
 	}
 
 	int i = 0;
@@ -712,7 +804,7 @@ bool TreeView::retrieveFoldingStateTo(TreeStateNode & treeState2Construct, HTREE
 	return true;
 }
 
-bool TreeView::restoreFoldingStateFrom(const TreeStateNode & treeState2Compare, HTREEITEM treeviewNode)
+bool TreeView::restoreFoldingStateFrom(const TreeStateNode & treeState2Compare, HTREEITEM treeviewNode) const
 {
 	if (!treeviewNode)
 		return false;
@@ -750,7 +842,7 @@ void TreeView::sort(HTREEITEM hTreeItem, bool isRecusive)
 }
 
 
-void TreeView::customSorting(HTREEITEM hTreeItem, PFNTVCOMPARE sortingCallbackFunc, LPARAM lParam, bool isRecusive)
+void TreeView::customSorting(HTREEITEM hTreeItem, PFNTVCOMPARE sortingCallbackFunc, LPARAM lParam, bool isRecursive)
 {
 	TVSORTCB treeViewSortCB{};
 	treeViewSortCB.hParent = hTreeItem;
@@ -758,9 +850,9 @@ void TreeView::customSorting(HTREEITEM hTreeItem, PFNTVCOMPARE sortingCallbackFu
 	treeViewSortCB.lParam = lParam;
 
 	::SendMessage(_hSelf, TVM_SORTCHILDRENCB, 0, reinterpret_cast<LPARAM>(&treeViewSortCB));
-	if (!isRecusive)
+	if (!isRecursive)
 		return;
 
 	for (HTREEITEM hItem = getChildFrom(hTreeItem); hItem != NULL; hItem = getNextSibling(hItem))
-		customSorting(hItem, sortingCallbackFunc, lParam, isRecusive);
+		customSorting(hItem, sortingCallbackFunc, lParam, isRecursive);
 }

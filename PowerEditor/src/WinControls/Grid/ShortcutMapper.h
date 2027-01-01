@@ -17,38 +17,36 @@
 
 #pragma once
 
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
 #include "BabyGridWrapper.h"
-#include "ShortcutMapper_rc.h"
-#include "shortcut.h"
 #include "ContextMenu.h"
+#include "ShortcutMapper_rc.h"
+#include "StaticDialog.h"
+#include "Window.h"
+#include "dpiManagerV2.h"
+#include "shortcut.h"
 
 enum GridState {STATE_MENU, STATE_MACRO, STATE_USER, STATE_PLUGIN, STATE_SCINTILLA};
 
 class ShortcutMapper : public StaticDialog {
 public:
-	ShortcutMapper() : StaticDialog(), _currentState(STATE_MENU) {
-		_shortcutFilter = std::vector<std::wstring>();
-		_dialogInitDone = false;
-	};
-	~ShortcutMapper() = default;
+	~ShortcutMapper() override = default;
 
 	void init(HINSTANCE hInst, HWND parent, GridState initState = STATE_MENU) {
-        Window::init(hInst, parent);
-        _currentState = initState;
-    };
+		Window::init(hInst, parent);
+		_currentState = initState;
+	}
 
-	void destroy() override {};
+	void destroy() override {}
 	void doDialog(bool isRTL = false) {
-		if (isRTL)
-		{
-			DLGTEMPLATE *pMyDlgTemplate = NULL;
-			HGLOBAL hMyDlgTemplate = makeRTLResource(IDD_SHORTCUTMAPPER_DLG, &pMyDlgTemplate);
-			::DialogBoxIndirectParam(_hInst, pMyDlgTemplate, _hParent, dlgProc, reinterpret_cast<LPARAM>(this));
-			::GlobalFree(hMyDlgTemplate);
-		}
-		else
-			::DialogBoxParam(_hInst, MAKEINTRESOURCE(IDD_SHORTCUTMAPPER_DLG), _hParent, dlgProc, reinterpret_cast<LPARAM>(this));
-	};
+		const auto dpiContext = DPIManagerV2::setThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+		StaticDialog::myCreateDialogBoxIndirectParam(IDD_SHORTCUTMAPPER_DLG, isRTL);
+		DPIManagerV2::setThreadDpiAwarenessContext(dpiContext);
+	}
 	void getClientRect(RECT & rc) const override;
 
 	bool findKeyConflicts(__inout_opt std::wstring * const keyConflictLocation,
@@ -67,10 +65,10 @@ private:
 	BabyGridWrapper _babygrid;
 	ContextMenu _rightClickMenu;
 
-	GridState _currentState;
+	GridState _currentState = STATE_MENU;
 	HWND _hTabCtrl = nullptr;
 
-	const static int _nbTab = 5;
+	static constexpr int _nbTab = 5;
 	std::wstring _tabNames[_nbTab];
 	std::vector<std::wstring> _shortcutFilter;
 	std::vector<size_t> _shortcutIndex;
@@ -84,7 +82,7 @@ private:
 
 	std::vector<HFONT> _hGridFonts;
 
-	enum GridFonts : uint_fast8_t
+	enum GridFonts : unsigned char
 	{
 		GFONT_HEADER,
 		GFONT_ROWS,
@@ -95,16 +93,21 @@ private:
 	SIZE _szBorder{};
 	bool _dialogInitDone = false;
 
+	using Window::init;
+
 	void initTabs();
 	void initBabyGrid();
 	void fillOutBabyGrid();
 	std::wstring getTabString(size_t i) const;
 
-	bool isConflict(const KeyCombo & lhs, const KeyCombo & rhs) const
+	static bool isConflict(const KeyCombo& lhs, const KeyCombo& rhs)
 	{
 		return ( (lhs._isCtrl  == rhs._isCtrl ) &&
 				 (lhs._isAlt   == rhs._isAlt  ) &&
 				 (lhs._isShift == rhs._isShift) &&
 				 (lhs._key	   == rhs._key	  ) );
 	}
+
+	void setFontColRowMetrics();
+	void destroyFont() noexcept;
 };

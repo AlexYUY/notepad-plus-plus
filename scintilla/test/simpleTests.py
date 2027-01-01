@@ -22,6 +22,11 @@ class TestSimple(unittest.TestCase):
 		self.ed.ClearAll()
 		self.ed.EmptyUndoBuffer()
 
+	def setUnicodeLineEnds(self):
+		self.xite.ChooseLexer(b"cpp")
+		self.ed.SetCodePage(65001)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
+
 	def testStatus(self):
 		self.assertEqual(self.ed.GetStatus(), 0)
 		self.ed.SetStatus(1)
@@ -221,6 +226,25 @@ class TestSimple(unittest.TestCase):
 		self.assertEqual(self.ed.CanRedo(), 0)
 		self.assertEqual(self.ed.CanUndo(), 1)
 
+	def testUndoSequence(self):
+		data = b"xy"
+		self.assertEqual(self.ed.UndoSequence, 0)
+		self.ed.InsertText(0, data)
+		self.assertEqual(self.ed.UndoSequence, 0)
+		# Check that actions between BeginUndoAction and EndUndoAction are undone together
+		self.ed.BeginUndoAction()
+		self.assertEqual(self.ed.UndoSequence, 1)
+		self.ed.InsertText(0, data)
+		self.ed.InsertText(1, data)
+		# xxyyxy
+		self.assertEqual(self.ed.Length, 6)
+		self.ed.EndUndoAction()
+		self.assertEqual(self.ed.UndoSequence, 0)
+		self.ed.Undo()
+		# xy as 2 inserts removed
+		self.assertEqual(self.ed.Length, 2)
+		self.assertEqual(self.ed.UndoSequence, 0)
+
 	def testUndoSavePoint(self):
 		data = b"xy"
 		self.assertEqual(self.ed.Modify, 0)
@@ -240,6 +264,13 @@ class TestSimple(unittest.TestCase):
 		self.assertEqual(self.ed.CanRedo(), 0)
 		self.assertEqual(self.ed.CanUndo(), 0)
 		self.ed.UndoCollection = 1
+
+	def testDragDrop(self):
+		self.assertEqual(self.ed.DragDropEnabled, 1)
+		self.ed.DragDropEnabled = 0
+		self.assertEqual(self.ed.DragDropEnabled, 0)
+		self.ed.DragDropEnabled = 1
+		self.assertEqual(self.ed.DragDropEnabled, 1)
 
 	def testGetColumn(self):
 		self.ed.AddText(1, b"x")
@@ -272,6 +303,79 @@ class TestSimple(unittest.TestCase):
 		self.assertEqual(self.ed.GetColumn(1), 1)
 		self.assertEqual(self.ed.GetColumn(2), 4)
 
+	@unittest.skipUnless(unicodeLineEndsAvailable, "can not test Unicode line ends")
+	def testGetColumnUnicodeLineEnd(self):
+		self.setUnicodeLineEnds()
+		# LS=\xe2\x80\xa8 gamma=\xCE\x93
+		self.ed.SetContents(b"ab\tc\xCE\x93\r\nd\xe2\x80\xa8z")
+
+		# Outside document
+		self.assertEqual( 0, self.ed.GetColumn(-1))
+		self.assertEqual( 1, self.ed.GetColumn(1000))
+
+		# Each line
+		self.assertEqual( 0, self.ed.GetColumn( 0))	# a
+		self.assertEqual( 1, self.ed.GetColumn( 1))	# b
+		self.assertEqual( 2, self.ed.GetColumn( 2))	# \t
+		self.assertEqual( 8, self.ed.GetColumn( 3))	# c
+		self.assertEqual( 9, self.ed.GetColumn( 4))	# gamma[0]
+		self.assertEqual( 9, self.ed.GetColumn( 5))	# gamma[1]
+		self.assertEqual(10, self.ed.GetColumn( 6))	# \r
+		self.assertEqual(10, self.ed.GetColumn( 7))	# \n
+
+		self.assertEqual( 0, self.ed.GetColumn( 8))	# d
+		self.assertEqual( 1, self.ed.GetColumn( 9))	# LS[0]
+		self.assertEqual( 1, self.ed.GetColumn(10))	# LS[1]
+		self.assertEqual( 1, self.ed.GetColumn(11))	# LS[2]
+
+		self.assertEqual( 0, self.ed.GetColumn(12))	# z
+		self.assertEqual( 1, self.ed.GetColumn(13))	# end of document
+
+		self.assertEqual( 1, self.ed.GetColumn(14))	# 1 after end of document
+
+	@unittest.skipUnless(unicodeLineEndsAvailable, "can not test Unicode line ends")
+	def testFindColumnUnicodeLineEnd(self):
+		self.setUnicodeLineEnds()
+		# LS=\xe2\x80\xa8 gamma=\xCE\x93
+		self.ed.SetContents(b"ab\tc\xCE\x93\r\nd\xe2\x80\xa8z\na")
+
+		# Outside document
+		self.assertEqual( 0, self.ed.FindColumn(0, -1))
+		self.assertEqual( 6, self.ed.FindColumn(0, 1000))
+
+		# Each line
+		self.assertEqual( 0, self.ed.FindColumn(0, 0))	# a
+		self.assertEqual( 1, self.ed.FindColumn(0, 1))	# b
+		self.assertEqual( 2, self.ed.FindColumn(0, 2))	# \t
+		self.assertEqual( 2, self.ed.FindColumn(0, 3))	# \t
+		self.assertEqual( 2, self.ed.FindColumn(0, 4))	# \t
+		self.assertEqual( 2, self.ed.FindColumn(0, 5))	# \t
+		self.assertEqual( 2, self.ed.FindColumn(0, 6))	# \t
+		self.assertEqual( 2, self.ed.FindColumn(0, 7))	# \t
+		self.assertEqual( 3, self.ed.FindColumn(0, 8))	# c
+		self.assertEqual( 4, self.ed.FindColumn(0, 9))	# gamma[1], gamma[2]
+		self.assertEqual( 6, self.ed.FindColumn(0, 10))	# \r
+		self.assertEqual( 6, self.ed.FindColumn(0, 11))	# \n
+		self.assertEqual( 6, self.ed.FindColumn(0, 12))	# ...
+
+		self.assertEqual( 8, self.ed.FindColumn(1, 0))	# d
+		self.assertEqual( 9, self.ed.FindColumn(1, 1))	# LS[0]
+		self.assertEqual( 9, self.ed.FindColumn(1, 2))	# LS[1]
+		self.assertEqual( 9, self.ed.FindColumn(1, 3))	# LS[2]
+		self.assertEqual( 9, self.ed.FindColumn(1, 4))	# ...
+
+		self.assertEqual(12, self.ed.FindColumn(2, 0))	# z
+		self.assertEqual(13, self.ed.FindColumn(2, 1))	# \n
+		self.assertEqual(13, self.ed.FindColumn(2, 2))	# ...
+
+		self.assertEqual(14, self.ed.FindColumn(3, 0))	# a
+		self.assertEqual(15, self.ed.FindColumn(3, 1))	# end of document
+		self.assertEqual(15, self.ed.FindColumn(3, 2))	# ...
+
+		# Line beyond end
+		self.assertEqual(15, self.ed.FindColumn(4, 0))
+		self.assertEqual(15, self.ed.FindColumn(4, 1))
+
 	def testIndent(self):
 		self.assertEqual(self.ed.Indent, 0)
 		self.assertEqual(self.ed.UseTabs, 1)
@@ -292,6 +396,24 @@ class TestSimple(unittest.TestCase):
 		self.ed.SetLineIndentation(0,8)
 		self.assertEqual(self.ed.Contents(), b"\tx\tb")
 		self.assertEqual(self.ed.GetLineIndentPosition(0), 1)
+
+	def testRectangularIndent(self):
+		self.ed.VirtualSpaceOptions = 3
+		self.ed.AddText(3, b"\n\n\n")
+		self.ed.RectangularSelectionAnchor = 2
+		self.ed.RectangularSelectionCaret = 0
+		self.ed.TabIndents = 0
+		self.ed.UseTabs = 1
+		self.ed.Tab()
+		self.assertEqual(self.ed.Contents(), b"\t\n\t\n\t\n")
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'T#2,5-1')
+		self.assertEqual(self.ed.GetSelectionNAnchor(0), 5)
+		self.assertEqual(self.ed.GetSelectionNCaret(0), 5)
+		self.assertEqual(self.ed.GetSelectionNAnchor(1), 3)
+		self.assertEqual(self.ed.GetSelectionNCaret(1), 3)
+		self.assertEqual(self.ed.GetSelectionNAnchor(2), 1)
+		self.assertEqual(self.ed.GetSelectionNCaret(2), 1)
+		self.ed.VirtualSpaceOptions = 0
 
 	def testGetCurLine(self):
 		self.ed.AddText(1, b"x")
@@ -327,6 +449,12 @@ class TestSimple(unittest.TestCase):
 			self.assertEqual(self.ed.Contents(), b"x" + lineEnds[lineEndType] + b"y")
 			self.assertEqual(self.ed.LineLength(0), 1 + len(lineEnds[lineEndType]))
 
+	def testLineEndConversionLengthening(self):
+		# Bug #2501
+		self.ed.AddText(4, b"x\ny\n")
+		self.ed.ConvertEOLs(self.ed.SC_EOL_CRLF)
+		self.assertEqual(self.ed.Contents(), b"x\r\ny\r\n")
+
 	# Several tests for unicode line ends U+2028 and U+2029
 
 	@unittest.skipUnless(unicodeLineEndsAvailable, "can not test Unicode line ends")
@@ -335,7 +463,7 @@ class TestSimple(unittest.TestCase):
 		# Then remove U+2028 and should be just 1 lines
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		self.ed.AddText(5, b"x\xe2\x80\xa8y")
 		self.assertEqual(self.ed.LineCount, 2)
 		self.assertEqual(self.ed.GetLineEndPosition(0), 1)
@@ -367,7 +495,7 @@ class TestSimple(unittest.TestCase):
 		# Into UTF-8 mode - should now be interpreting as two lines
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		self.assertEqual(self.ed.LineCount, 2)
 		# Back to code page 0 and 1 line
 		self.ed.SetCodePage(0)
@@ -400,7 +528,7 @@ class TestSimple(unittest.TestCase):
 		# Add end of UTF-8 line end then insert start
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		self.assertEqual(self.ed.LineCount, 1)
 		self.ed.AddText(4, b"x\x80\xa8y")
 		self.assertEqual(self.ed.LineCount, 1)
@@ -414,7 +542,7 @@ class TestSimple(unittest.TestCase):
 		# only one line after each removal of any byte in line end and 2 lines after reinsertion
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		text = b"x\xe2\x80\xa9y"
 		self.ed.AddText(5, text)
 		self.assertEqual(self.ed.LineCount, 2)
@@ -439,7 +567,7 @@ class TestSimple(unittest.TestCase):
 		# Add UTF-8 line end then delete each byte causing line end to disappear
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		for i in range(3):
 			self.ed.ClearAll()
 			self.ed.AddText(5, b"x\xe2\x80\xa8y")
@@ -457,7 +585,7 @@ class TestSimple(unittest.TestCase):
 		# Then remove U+0085 and should be just 1 lines
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		self.ed.AddText(4, b"x\xc2\x85y")
 		self.assertEqual(self.ed.LineCount, 2)
 		self.assertEqual(self.ed.GetLineEndPosition(0), 1)
@@ -487,7 +615,7 @@ class TestSimple(unittest.TestCase):
 		# Add end of UTF-8 NEL then insert start
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		self.assertEqual(self.ed.LineCount, 1)
 		self.ed.AddText(4, b"x\x85y")
 		self.assertEqual(self.ed.LineCount, 1)
@@ -501,7 +629,7 @@ class TestSimple(unittest.TestCase):
 		# only one line after each removal of any byte in line end and 2 lines after reinsertion
 		self.xite.ChooseLexer(b"cpp")
 		self.ed.SetCodePage(65001)
-		self.ed.SetLineEndTypesAllowed(1)
+		self.ed.SetLineEndTypesAllowed(self.ed.SC_LINE_END_TYPE_UNICODE)
 		text = b"x\xc2\x85y"
 		self.ed.AddText(4, text)
 		self.assertEqual(self.ed.LineCount, 2)
@@ -682,7 +810,7 @@ class TestSimple(unittest.TestCase):
 		self.ed.SetSel(1, 2)
 		self.ed.MoveSelectedLinesDown()
 		self.assertEqual(self.ed.Contents(), b"b2\na1\nc3")
-		
+
 		# Exercise rectangular selection
 		self.ed.EOLMode = self.ed.SC_EOL_LF
 		self.ed.SetContents(b"a1\nb2\nc3")
@@ -830,7 +958,7 @@ class TestSimple(unittest.TestCase):
 		# End of text
 		self.assertEqual(self.ed.PositionFromPoint(100, 1), 3)
 		self.assertEqual(self.ed.PositionFromPointClose(100, 1), -1)
-		
+
 		# Character positions
 		# Start of text
 		self.assertEqual(self.ed.CharPositionFromPoint(0,0), 0)
@@ -954,12 +1082,12 @@ class TestUndoSaveRestore(unittest.TestCase):
 		self.ed.ChangeLastUndoActionText(2, b'yx')
 		self.ed.PushUndoActionType(atDeletion + actMayCoalesce, 1)
 		self.ed.ChangeLastUndoActionText(1, b'y')
-		
+
 		self.assertEqual(self.ed.UndoActions, 4)
 		self.ed.SetUndoCurrent(1)
 		self.ed.SetUndoSavePoint(1)
 		self.ed.SetUndoTentative(-1)
-		
+
 		self.ed.Undo()
 		self.assertEqual(self.ed.UndoCurrent, 0)
 		self.assertEqual(self.ed.Contents(), b"")
@@ -1509,7 +1637,8 @@ class TestScrolling(unittest.TestCase):
 		self.ed.ClearAll()
 		self.ed.EmptyUndoBuffer()
 		# 150 should be enough lines
-		self.ed.InsertText(0, b"a" * 150 + b"\n" * 150)
+		self.lineCount = 150
+		self.ed.InsertText(0, b"a" * self.lineCount + b"\n" * self.lineCount)
 
 	def testTop(self):
 		self.ed.GotoLine(0)
@@ -1531,6 +1660,27 @@ class TestScrolling(unittest.TestCase):
 	def testVisibleLine(self):
 		self.ed.FirstVisibleLine = 7
 		self.assertEqual(self.ed.FirstVisibleLine, 7)
+
+	def testVerticalCentre(self):
+		self.assertEqual(self.ed.LineCount, self.lineCount + 1)
+		onScreen = self.ed.LinesOnScreen()
+		self.assertTrue(onScreen > 0)
+
+		# With caret 1/3 was down document
+		self.ed.FirstVisibleLine = 7
+		lineSelect = self.lineCount // 3
+		offset = self.lineCount + lineSelect
+		self.ed.SetSelection(offset, offset)
+		self.ed.VerticalCentreCaret()
+		expectedScroll = lineSelect - onScreen / 2
+		self.assertEqual(self.ed.FirstVisibleLine, expectedScroll)
+
+		# With caret at end
+		offset = self.ed.Length
+		self.ed.SetSelection(offset, offset)
+		self.ed.VerticalCentreCaret()
+		expectedScroll = self.ed.LineCount - self.ed.LinesOnScreen()
+		self.assertEqual(self.ed.FirstVisibleLine, expectedScroll)
 
 class TestSearch(unittest.TestCase):
 
@@ -1930,6 +2080,28 @@ class TestMultiSelection(unittest.TestCase):
 		self.assertEqual(self.ed.GetSelectionNStart(0), 2)
 		self.assertEqual(self.ed.GetSelectionNEnd(0), 3)
 
+		self.ed.SetSelectionNStart(0, 1)
+		self.assertEqual(self.ed.GetSelectionNAnchor(0), 1)
+		self.assertEqual(self.ed.GetSelectionNCaret(0), 3)
+		self.assertEqual(self.ed.GetSelectionNStart(0), 1)
+		self.assertEqual(self.ed.GetSelectionNEnd(0), 3)
+
+		self.ed.SetSelectionNAnchor(0, 2)
+		self.ed.SetSelectionNCaret(0, 2)
+		self.ed.SetSelectionNStart(0, 9)
+		self.assertEqual(self.ed.GetSelectionNAnchor(0), 9)
+		self.assertEqual(self.ed.GetSelectionNCaret(0), 9)
+		self.assertEqual(self.ed.GetSelectionNStart(0), 9)
+		self.assertEqual(self.ed.GetSelectionNEnd(0), 9)
+
+		self.ed.SetSelectionNAnchor(0, 2)
+		self.ed.SetSelectionNCaret(0, 3)
+		self.ed.SetSelectionNStart(0, 9)
+		self.assertEqual(self.ed.GetSelectionNAnchor(0), 9)
+		self.assertEqual(self.ed.GetSelectionNCaret(0), 9)
+		self.assertEqual(self.ed.GetSelectionNStart(0), 9)
+		self.assertEqual(self.ed.GetSelectionNEnd(0), 9)
+
 	def test2Selections(self):
 		self.ed.SetSelection(1, 2)
 		self.ed.AddSelection(4, 5)
@@ -1974,9 +2146,7 @@ class TestMultiSelection(unittest.TestCase):
 		self.assertEqual(self.ed.Contents(), result)
 
 	def testMultipleCopy(self):
-		self.ed.ClearAll()
-		t = b"abc\n123\nxyz"
-		self.ed.AddText(len(t), t)
+		self.ed.SetContents(b"abc\n123\nxyz")
 		self.ed.SetSelection(4, 5)	# 1
 		self.ed.AddSelection(1, 3) 	# bc
 		self.ed.AddSelection(10, 11)	# z
@@ -1985,6 +2155,21 @@ class TestMultiSelection(unittest.TestCase):
 		self.ed.ClearAll()
 		self.ed.Paste()
 		self.assertEqual(self.ed.Contents(), b"1bcz")
+
+	def testCopySeparator(self):
+		self.assertEqual(self.ed.GetCopySeparator(), b"")
+		self.ed.CopySeparator = b"_"
+		self.assertEqual(self.ed.GetCopySeparator(), b"_")
+		self.ed.SetContents(b"abc\n123\nxyz")
+		self.ed.SetSelection(4, 5)	# 1
+		self.ed.AddSelection(1, 3) 	# bc
+		self.ed.AddSelection(10, 11)	# z
+		self.ed.Copy()
+		self.ed.ClearAll()
+		self.ed.Paste()
+		# 1,bc,z separated by _
+		self.assertEqual(self.ed.Contents(), b"1_bc_z")
+		self.ed.CopySeparator = b""
 
 	def testPasteConversion(self):
 		# Test that line ends are converted to current mode
@@ -2020,6 +2205,26 @@ class TestMultiSelection(unittest.TestCase):
 		self.assertEqual(self.ed.GetSelectionNCaretVirtualSpace(0), 3)
 		self.assertEqual(self.ed.GetSelectionNStartVirtualSpace(0), 0)
 		self.assertEqual(self.ed.GetSelectionNEndVirtualSpace(0), 3)
+
+	def testDelCharVirtualSpace(self):
+		# Feature 1589 Empty virtual selection
+		self.ed.SetSelection(3, 3)
+		self.ed.SetSelectionNCaretVirtualSpace(0, 2)
+		self.ed.SetSelectionNAnchorVirtualSpace(0, 2)
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'3v2')
+		self.ed.DeleteBack()
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'3v1')
+
+	def testClearVirtualSpace(self):
+		# Feature 1589 Empty virtual selection
+		self.ed.SetSelection(3, 3)
+		self.ed.SetSelectionNCaretVirtualSpace(0, 2)
+		self.ed.SetSelectionNAnchorVirtualSpace(0, 2)
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'3v2')
+		self.ed.Clear()
+		# Realizes the 2 virtual spaces then deletes the line end, selection now at 3+2 = 5
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'5')
+		self.assertEqual(self.ed.Contents(), b"xxx  xxx\nxxx")
 
 	def testRectangularVirtualSpace(self):
 		self.ed.VirtualSpaceOptions=1
@@ -2209,6 +2414,49 @@ class TestMultiSelection(unittest.TestCase):
 		self.assertEqual(selectionRepresentation(self.ed, 0), "3-4")
 		self.assertEqual(self.ed.Contents(), b'a    1')
 		self.assertEqual(self.textOfSelection(0), b' ')
+
+	def testPasteInVirtualSpace(self):
+		self.ed.SetContents(b"abcd\n1234")
+		self.ed.SetSelection(1, 2)
+		self.ed.Copy()
+		self.ed.SetSelectionSerialized(0, b'4v4')
+		self.ed.MultiPaste = self.ed.SC_MULTIPASTE_EACH
+		self.ed.Paste()
+		self.ed.MultiPaste = self.ed.SC_MULTIPASTE_ONCE
+		self.assertEqual(self.ed.Contents(), b'abcd    b\n1234')
+
+	def testSelectionSerialization(self):
+		self.ed.SetContents(b"a")
+		self.ed.SetSelection(0, 1)
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'1-0')
+		self.ed.SetSelection(1, 1)
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'1')
+		self.ed.SetSelectionNAnchorVirtualSpace(0, 2)
+		self.ed.SetSelectionNCaretVirtualSpace(0, 3)
+		self.assertEqual(selectionRepresentation(self.ed, 0), "1+2v-1+3v")
+		self.assertEqual(self.textOfSelection(0), b'')
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'1v2-1v3')
+		self.ed.SetSelectionSerialized(0, b'1-0')
+		self.assertEqual(self.ed.MainSelection, 0)
+		self.assertEqual(self.ed.Anchor, 1)
+		self.assertEqual(self.ed.CurrentPos, 0)
+		self.assertEqual(self.ed.GetSelectionNAnchor(0), 1)
+		self.assertEqual(self.ed.GetSelectionNCaret(0), 0)
+
+	def testSelectionSerializationOutOfBounds(self):
+		# Try setting selections that extend past document end through serialized form
+		# and check that the selection is limited to the document.
+		self.ed.SetContents(b"a")
+		self.ed.SetSelectionSerialized(0, b'200-0')
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'1-0')
+
+		# Retain virtual space
+		self.ed.SetSelectionSerialized(0, b'0v1-200')
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'0v1-1')
+
+		# Drop identical ranges, but touching empty range survives
+		self.ed.SetSelectionSerialized(0, b'0-200,300-400,500-600')
+		self.assertEqual(self.ed.GetSelectionSerialized(), b'0-1,1')
 
 
 class TestModalSelection(unittest.TestCase):
@@ -3123,6 +3371,7 @@ class TestAutoComplete(unittest.TestCase):
 		self.assertEqual(self.ed.AutoCGetIgnoreCase(), 0)
 		self.assertEqual(self.ed.AutoCGetAutoHide(), 1)
 		self.assertEqual(self.ed.AutoCGetDropRestOfWord(), 0)
+		self.assertEqual(self.ed.AutoCGetImageScale(), 100)
 
 	def testChangeDefaults(self):
 		self.ed.AutoCSetSeparator(ord('-'))
@@ -3156,6 +3405,10 @@ class TestAutoComplete(unittest.TestCase):
 		self.ed.AutoCSetStyle(13)
 		self.assertEqual(self.ed.AutoCGetStyle(), 13)
 		self.ed.AutoCSetStyle(self.ed.STYLE_DEFAULT)
+
+		self.ed.AutoCSetImageScale(200)
+		self.assertEqual(self.ed.AutoCGetImageScale(), 200)
+		self.ed.AutoCSetImageScale(100)
 
 	def testAutoShow(self):
 		self.assertEqual(self.ed.AutoCActive(), 0)

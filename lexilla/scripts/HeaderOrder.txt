@@ -22,18 +22,17 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <assert.h>
-#include <ctype.h>
 
 // C++ wrappers of C standard library
 #include <cstdlib>
 #include <cstdint>
 #include <cassert>
 #include <cstring>
-#include <cctype>
 #include <cstdio>
 #include <cstdarg>
 
 // C++ standard library
+#include <stdexcept>
 #include <utility>
 #include <string>
 #include <string_view>
@@ -46,7 +45,7 @@
 #include <iterator>
 #include <functional>
 #include <memory>
-#include <regex>
+#include <ios>
 #include <iostream>
 #include <sstream>
 #include <fstream>

@@ -16,15 +16,20 @@
 
 
 #include <shobjidl.h>
-#include <shlwapi.h>	// PathIsDirectory
 #ifdef __MINGW32__
 #include <cwchar>
 #endif
 #include <comdef.h>		// _com_error
 #include <comip.h>		// _com_ptr_t
+#include <imm.h>		// ImmGetContext, ImmGetCompositionString
 #include <unordered_map>
 #include "CustomFileDialog.h"
 #include "Parameters.h"
+#include "localization.h"
+
+#ifdef _MSC_VER
+#pragma comment(lib, "imm32.lib")	// For querying the IME composition state.
+#endif
 
 using namespace std;
 
@@ -54,6 +59,10 @@ namespace // anonymous
 	static const int IDC_FILE_CUSTOM_CHECKBOX = 4;
 	static const int IDC_FILE_TYPE_CHECKBOX = IDC_FILE_CUSTOM_CHECKBOX + 1;
 
+	static const unsigned char SAVE_AS_COPY_OPEN = 0x01;
+	static const unsigned char SAVE_AS_COPY_DLG = 0x02;
+
+
 	// Returns a first extension from the extension specification string.
 	// Multiple extensions are separated with ';'.
 	// Example: input - ".c;.cpp;.h", output - ".c"
@@ -73,14 +82,28 @@ namespace // anonymous
 		return {};
 	}
 
+	// Returns the position of the extension's dot, or npos if the name has no extension.
+	// A dot only counts if it is located after the last path separator.
+	size_t findExtPos(const wstring& name)
+	{
+		const size_t lastDot = name.find_last_of(L'.');
+		if (lastDot == wstring::npos)
+			return wstring::npos;
+		const size_t lastSlash = name.find_last_of(L"\\/");
+		if (lastSlash != wstring::npos && lastDot < lastSlash)
+			return wstring::npos;
+		return lastDot;
+	}
+
 	bool replaceExt(wstring& name, const wstring& ext)
 	{
 		if (!name.empty() && !ext.empty())
 		{
 			// Remove an existing extension from the name.
-			size_t posNameExt = name.find_last_of('.');
-			if (posNameExt != wstring::npos)
-				name.erase(posNameExt);
+			const size_t lastDot = findExtPos(name);
+			if (lastDot != wstring::npos)
+				name.erase(lastDot);
+
 			// Append a new extension.
 			name += ext;
 			return true;
@@ -90,30 +113,10 @@ namespace // anonymous
 
 	bool hasExt(const wstring& name)
 	{
-		return name.find_last_of('.') != wstring::npos;
+		// Ensure that hasExt only checks for a dot after the last path separator (\ or /)
+		return findExtPos(name) != wstring::npos;
 	}
 
-	void expandEnv(wstring& s)
-	{
-		wchar_t buffer[MAX_PATH] = { '\0' };
-		// This returns the resulting string length or 0 in case of error.
-		DWORD ret = ExpandEnvironmentStrings(s.c_str(), buffer, static_cast<DWORD>(std::size(buffer)));
-		if (ret != 0)
-		{
-			if (ret == static_cast<DWORD>(lstrlen(buffer) + 1))
-			{
-				s = buffer;
-			}
-			else
-			{
-				// Buffer was too small, try with a bigger buffer of the required size.
-				std::vector<wchar_t> buffer2(ret, 0);
-				ret = ExpandEnvironmentStrings(s.c_str(), buffer2.data(), static_cast<DWORD>(buffer2.size()));
-				assert(ret == static_cast<DWORD>(lstrlen(buffer2.data()) + 1));
-				s = buffer2.data();
-			}
-		}
-	}
 
 	wstring getFilename(IShellItem* psi)
 	{
@@ -137,13 +140,14 @@ namespace // anonymous
 		HRESULT hr = SHCreateItemFromParsingName(path,
 			nullptr,
 			IID_PPV_ARGS(&shellItem));
-		if (SUCCEEDED(hr) && shellItem && !::PathIsDirectory(path))
+		if (SUCCEEDED(hr) && shellItem && !::doesDirectoryExist(path))
 		{
 			com_ptr<IShellItem> parentItem;
 			hr = shellItem->GetParent(&parentItem);
 			if (SUCCEEDED(hr))
 				shellItem = parentItem;
 		}
+
 		if (SUCCEEDED(hr))
 			hr = dialog->SetFolder(shellItem);
 		return SUCCEEDED(hr);
@@ -365,15 +369,21 @@ public:
 		return E_NOTIMPL;
 	}
 
-	FileDialogEventHandler(IFileDialog* dlg, const std::vector<Filter>& filterSpec, int fileIndex, int wildcardIndex)
+	FileDialogEventHandler(IFileDialog* dlg, const std::vector<Filter>& filterSpec, int fileIndex, int wildcardIndex, bool isSaveAsCopy)
 		: _cRef(1), _dialog(dlg), _customize(dlg), _filterSpec(filterSpec), _currentType(fileIndex + 1),
-		_lastSelectedType(fileIndex + 1), _wildcardType(wildcardIndex >= 0 ? wildcardIndex + 1 : 0)
+		_lastSelectedType(fileIndex + 1), _wildcardType(wildcardIndex >= 0 ? wildcardIndex + 1 : 0),
+		_isSaveAsCopy(isSaveAsCopy)
 	{
 		installHooks();
 	}
 
 	~FileDialogEventHandler()
 	{
+		if (_hwndButtonTooltip)
+		{
+			DestroyWindow(_hwndButtonTooltip);
+			_hwndButtonTooltip = nullptr;
+		}
 		eraseHandles();
 		removeHooks();
 	}
@@ -396,7 +406,22 @@ private:
 		{
 			EnumChildWindows(hwndDlg, &EnumChildProc, reinterpret_cast<LPARAM>(this));
 			if (_hwndButton)
+			{
 				s_handleMap[_hwndButton] = this;
+				if (_isSaveAsCopy && !_hwndButtonTooltip)
+				{
+					NppParameters& nppParam = NppParameters::getInstance();
+					NativeLangSpeaker* pNativeSpeaker = nppParam.getNativeLangSpeaker();
+					wstring tipText = pNativeSpeaker->getLocalizedStrFromID("fileSaveAsCopySaveButton-tip",
+						L"Hold Shift while pressing Save to open the copy after saving.");
+					int ctrlId = GetDlgCtrlID(_hwndButton);
+					if (ctrlId != 0)
+					{
+						_hwndButtonTooltip = createToolTip(ctrlId, hwndDlg, 0, tipText.data(), pNativeSpeaker->isRTL());
+					}
+				}
+			}
+
 			if (_hwndNameEdit)
 				s_handleMap[_hwndNameEdit] = this;
 		}
@@ -470,6 +495,25 @@ private:
 		return fileName;
 	}
 
+	// Tells whether an IME is currently composing text in the file name edit box.
+	// Two independent sources are used, because neither one covers every IME:
+	// - the composition messages tracked in CallProcHook(),
+	// - a direct IMM query, which also catches the case where the hook was installed
+	//   after the composition had already started.
+	bool isImeComposing(HWND hwnd) const
+	{
+		if (_isImeComposing)
+			return true;
+		bool composing = false;
+		HIMC himc = ::ImmGetContext(hwnd);
+		if (himc)
+		{
+			composing = ::ImmGetCompositionString(himc, GCS_COMPSTR, nullptr, 0) > 0;
+			::ImmReleaseContext(hwnd, himc);
+		}
+		return composing;
+	}
+
 	// Modifies the file name if necesary after user confirmed input.
 	// Called after the user input but before OnFileOk() and before any name validation.
 	void onPreFileOk()
@@ -480,8 +524,11 @@ private:
 		wstring fileName = getDialogFileName(_dialog);
 		expandEnv(fileName);
 		bool nameChanged = transformPath(fileName);
+		// Remember where what the user typed ends, so that the caret can be put back
+		// there afterwards instead of leaving the whole name selected.
+		const DWORD caretPos = static_cast<DWORD>(fileName.length());
 		// Update the controls.
-		if (!::PathIsDirectory(getAbsPath(fileName).c_str()))
+		if (!doesDirectoryExist(getAbsPath(fileName).c_str()))
 		{
 			// Name is a file path.
 			// Add file extension if missing.
@@ -495,6 +542,12 @@ private:
 			// Clear the name first to ensure it's updated properly.
 			_dialog->SetFileName(L"");
 			_dialog->SetFileName(fileName.c_str());
+			// Put the caret right after the typed name (before the appended extension)
+			// instead of leaving everything selected, since the selection is implicitly
+			// modified by SetFileName() - same reason as in onTypeChange().
+			// Without this, the next keystroke would replace the whole name.
+			if (_hwndNameEdit)
+				::SendMessage(_hwndNameEdit, EM_SETSEL, caretPos, caretPos);
 		}
 	}
 
@@ -605,6 +658,15 @@ private:
 				if (it != s_handleMap.end() && it->second && hwnd == it->second->_hwndButton)
 					it->second->onPreFileOk();
 			}
+			else if (msg && (msg->message == WM_IME_STARTCOMPOSITION || msg->message == WM_IME_ENDCOMPOSITION))
+			{
+				// Keep track of the IME composition state of the file name edit box.
+				// Some IMEs end the composition only after the Enter key has been seen by
+				// the keyboard hook, so the state cannot be queried reliably from there alone.
+				auto it = s_handleMap.find(msg->hwnd);
+				if (it != s_handleMap.end() && it->second && msg->hwnd == it->second->_hwndNameEdit)
+					it->second->_isImeComposing = (msg->message == WM_IME_STARTCOMPOSITION);
+			}
 		}
 		return ::CallNextHookEx(nullptr, nCode, wParam, lParam);
 	}
@@ -619,7 +681,15 @@ private:
 				HWND hwnd = GetFocus();
 				auto it = s_handleMap.find(hwnd);
 				if (it != s_handleMap.end() && it->second && hwnd == it->second->_hwndNameEdit)
-					it->second->onPreFileOk();
+				{
+					// A CJK IME uses Enter to commit the text being composed, not to confirm
+					// the file name. Treating that Enter as a confirmation appends the extension
+					// in the middle of the name the user is still typing.
+					// The key itself is never swallowed here: it is always passed on to
+					// CallNextHookEx() below, so pressing Enter to save keeps working as before.
+					if (!it->second->isImeComposing(hwnd))
+						it->second->onPreFileOk();
+				}
 			}
 		}
 		return ::CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -636,9 +706,12 @@ private:
 	HHOOK _prevCallHook = nullptr;
 	HWND _hwndNameEdit = nullptr;
 	HWND _hwndButton = nullptr;
+	HWND _hwndButtonTooltip = nullptr;
 	UINT _currentType = 0;  // File type currenly selected in dialog.
 	UINT _lastSelectedType = 0;  // Last selected non-wildcard file type.
 	UINT _wildcardType = 0;  // Wildcard *.* file type index (usually 1).
+	bool _isSaveAsCopy = false;
+	bool _isImeComposing = false;  // True while an IME composes text in the file name edit box.
 };
 std::unordered_map<HWND, FileDialogEventHandler*> FileDialogEventHandler::s_handleMap;
 
@@ -670,7 +743,7 @@ public:
 		// Init the event handler.
 		// Pass the initially selected file type.
 		if (SUCCEEDED(hr))
-			_events.Attach(new FileDialogEventHandler(_dialog, _filterSpec, _fileTypeIndex, _wildcardIndex));
+			_events.Attach(new FileDialogEventHandler(_dialog, _filterSpec, _fileTypeIndex, _wildcardIndex, (_savingAsCopyInfo & SAVE_AS_COPY_DLG) != 0));
 
 		// If "assign type" is OFF, then change the file type to *.*
 		if (_enableFileTypeCheckbox && !_fileTypeCheckboxValue && _wildcardIndex >= 0)
@@ -713,7 +786,7 @@ public:
 			std::vector<COMDLG_FILTERSPEC> fileTypes;
 			fileTypes.reserve(_filterSpec.size());
 			for (auto&& filter : _filterSpec)
-				fileTypes.push_back({ filter.name.data(), filter.ext.data() });
+				fileTypes.push_back({ filter.name.c_str(), filter.ext.c_str() });
 			hr = _dialog->SetFileTypes(static_cast<UINT>(fileTypes.size()), fileTypes.data());
 		}
 
@@ -802,6 +875,15 @@ public:
 		{
 			hr = _dialog->Show(_hwndOwner);
 			okPressed = SUCCEEDED(hr);
+
+			if (((_savingAsCopyInfo & SAVE_AS_COPY_DLG) != 0) && okPressed && ((GetKeyState(VK_SHIFT) & 0x8000) != 0))
+			{
+				_savingAsCopyInfo |= SAVE_AS_COPY_OPEN;
+			}
+			else
+			{
+				_savingAsCopyInfo &= ~SAVE_AS_COPY_OPEN;
+			}
 
 			NppParameters& params = NppParameters::getInstance();
 			NppGUI& nppGUI = params.getNppGUI();
@@ -902,6 +984,7 @@ public:
 	bool _enableFileTypeCheckbox = false;
 	bool _fileTypeCheckboxValue = false;	// initial value
 	wstring _fileTypeCheckboxLabel;
+	unsigned char _savingAsCopyInfo = 0;
 
 private:
 	com_ptr<IFileDialog> _dialog;
@@ -989,6 +1072,23 @@ void CustomFileDialog::setExtIndex(int extTypeIndex)
 	_impl->_fileTypeIndex = extTypeIndex;
 }
 
+void CustomFileDialog::setSaveAsCopy(bool isSavingAsCopy)
+{
+	if (isSavingAsCopy)
+	{
+		_impl->_savingAsCopyInfo |= SAVE_AS_COPY_DLG;
+	}
+	else
+	{
+		_impl->_savingAsCopyInfo &= ~SAVE_AS_COPY_DLG;
+	}
+}
+
+bool CustomFileDialog::getOpenTheCopyAfterSaveAsCopy()
+{
+	return (_impl->_savingAsCopyInfo & SAVE_AS_COPY_OPEN) != 0;
+}
+
 bool CustomFileDialog::getCheckboxState() const
 {
 	return _impl->getCheckboxState(IDC_FILE_CUSTOM_CHECKBOX);
@@ -1022,7 +1122,7 @@ wstring CustomFileDialog::doSaveDlg()
 
 	CurrentDirBackup backup;
 
-	_impl->addFlags(FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+	_impl->addFlags(FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOTESTFILECREATE);
 	bool bOk = _impl->show();
 	return bOk ? _impl->getResultFilename() : L"";
 }

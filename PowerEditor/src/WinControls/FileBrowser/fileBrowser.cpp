@@ -16,30 +16,57 @@
 
 
 #include "fileBrowser.h"
-#include "resource.h"
-#include "tinyxml.h"
-#include "localization.h"
+
+#include <windows.h>
+
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <cwchar>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+#include "Common.h"
+#include "DockingDlgInterface.h"
+#include "Notepad_plus_msgs.h"
+#include "NppConstants.h"
+#include "NppDarkMode.h"
 #include "Parameters.h"
-#include "RunDlg.h"
 #include "ReadDirectoryChanges.h"
+#include "RunDlg.h"
+#include "dockingResource.h"
+#include "dpiManagerV2.h"
+#include "fileBrowser_rc.h"
+#include "localization.h"
 #include "menuCmdID.h"
-
-#define INDEX_OPEN_ROOT      0
-#define INDEX_CLOSE_ROOT     1
-#define INDEX_OPEN_NODE	     2
-#define INDEX_CLOSE_NODE     3
-#define INDEX_LEAF           4
+#include "resource.h"
 
 
-#define GET_X_LPARAM(lp) static_cast<short>(LOWORD(lp))
-#define GET_Y_LPARAM(lp) static_cast<short>(HIWORD(lp))
+enum ItemIdx
+{
+	INDEX_OPEN_ROOT,
+	INDEX_CLOSE_ROOT,
+	INDEX_OPEN_NODE,
+	INDEX_CLOSE_NODE,
+	INDEX_LEAF
+};
 
 #define FB_ADDFILE (WM_USER + 1024)
 #define FB_RMFILE  (WM_USER + 1025)
 #define FB_RNFILE  (WM_USER + 1026)
-#define FB_CMD_AIMFILE 1
-#define FB_CMD_FOLDALL 2
-#define FB_CMD_EXPANDALL 3
+
+enum FBCmd
+{
+	FB_CMD_AIMFILE,
+	FB_CMD_FOLDALL,
+	FB_CMD_EXPANDALL
+};
 
 
 FileBrowser::~FileBrowser()
@@ -50,7 +77,7 @@ FileBrowser::~FileBrowser()
 		delete folder;
 	}
 
-	for (const auto cd : sortingDataArray)
+	for (const auto cd : _sortingDataArray)
 	{
 		delete cd;
 	}
@@ -65,7 +92,7 @@ FileBrowser::~FileBrowser()
 	_iconListVector.clear();
 }
 
-vector<wstring> split(const wstring & string2split, wchar_t sep)
+static std::vector<std::wstring> split(const std::wstring& string2split, wchar_t sep)
 {
 	vector<wstring> splitedStrings;
 	size_t len = string2split.length();
@@ -81,7 +108,7 @@ vector<wstring> split(const wstring & string2split, wchar_t sep)
 	return splitedStrings;
 }
 
-bool isRelatedRootFolder(const wstring & relatedRoot, const wstring & subFolder)
+static bool isRelatedRootFolder(const std::wstring& relatedRoot, const std::wstring& subFolder)
 {
 	if (relatedRoot.empty())
 		return false;
@@ -99,6 +126,24 @@ bool isRelatedRootFolder(const wstring & relatedRoot, const wstring & subFolder)
 	size_t index2Compare = relatedRootArray.size() - 1;
 
 	return relatedRootArray[index2Compare] == subFolderArray[index2Compare];
+}
+
+void FileBrowser::setTVImageList()
+{
+	static constexpr std::array stdIds{
+		IDI_FB_ROOTOPEN, IDI_FB_ROOTCLOSE, IDI_PROJECT_FOLDEROPEN, IDI_PROJECT_FOLDERCLOSE, IDI_PROJECT_FILE
+	};
+
+	static constexpr std::array darkIds{
+		IDI_FB_ROOTOPEN_DM, IDI_FB_ROOTCLOSE_DM, IDI_PROJECT_FOLDEROPEN_DM, IDI_PROJECT_FOLDERCLOSE_DM, IDI_PROJECT_FILE_DM
+	};
+
+	static constexpr std::array lightIds{
+		IDI_FB_ROOTOPEN2, IDI_FB_ROOTCLOSE2, IDI_PROJECT_FOLDEROPEN2, IDI_PROJECT_FOLDERCLOSE2, IDI_PROJECT_FILE2
+	};
+
+	const auto imgIds = _treeView.getImageIds(stdIds, darkIds, lightIds);
+	_treeView.setImageList(imgIds);
 }
 
 intptr_t CALLBACK FileBrowser::run_dlgProc(UINT message, WPARAM wParam, LPARAM lParam)
@@ -180,9 +225,8 @@ intptr_t CALLBACK FileBrowser::run_dlgProc(UINT message, WPARAM wParam, LPARAM l
 
 			FileBrowser::initPopupMenus();
 
-			std::vector<int> imgIds{ IDI_FB_ROOTOPEN, IDI_FB_ROOTCLOSE, IDI_PROJECT_FOLDEROPEN, IDI_PROJECT_FOLDERCLOSE, IDI_PROJECT_FILE };
 			_treeView.init(_hInst, _hSelf, ID_FILEBROWSERTREEVIEW);
-			_treeView.setImageList(imgIds);
+			setTVImageList();
 
 			_treeView.addCanNotDropInList(INDEX_OPEN_ROOT);
 			_treeView.addCanNotDropInList(INDEX_CLOSE_ROOT);
@@ -212,7 +256,13 @@ intptr_t CALLBACK FileBrowser::run_dlgProc(UINT message, WPARAM wParam, LPARAM l
 				NppDarkMode::autoThemeChildControls(_hSelf);
 				::SendMessage(_hToolbarMenu, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(_iconListVector.at(NppDarkMode::isEnabled() ? 1 : 0)));
 			}
-			NppDarkMode::setTreeViewStyle(_treeView.getHSelf());
+			else
+			{
+				NppDarkMode::setTreeViewStyle(_treeView.getHSelf());
+			}
+
+			setTVImageList();
+
 			return TRUE;
 		}
 
@@ -320,7 +370,7 @@ intptr_t CALLBACK FileBrowser::run_dlgProc(UINT message, WPARAM wParam, LPARAM l
 
 		case FB_RNFILE:
 		{
-			const std::vector<wstring> file2Change = *(std::vector<wstring> *)lParam;
+			const auto& file2Change = *reinterpret_cast<std::vector<std::wstring>*>(lParam);
 			wstring separator = L"\\\\";
 
 			size_t sepPos = file2Change[0].find(separator);
@@ -367,6 +417,7 @@ void FileBrowser::initPopupMenus()
 	wstring findInFile = pNativeSpeaker->getDlgLangMenuStr(FOLDERASWORKSPACE_NODE, nullptr, IDM_FILEBROWSER_FINDINFILES, FB_FINDINFILES);
 	wstring explorerHere = pNativeSpeaker->getDlgLangMenuStr(FOLDERASWORKSPACE_NODE, nullptr, IDM_FILEBROWSER_EXPLORERHERE, FB_EXPLORERHERE);
 	wstring cmdHere = pNativeSpeaker->getDlgLangMenuStr(FOLDERASWORKSPACE_NODE, nullptr, IDM_FILEBROWSER_CMDHERE, FB_CMDHERE);
+	wstring powershellHere = pNativeSpeaker->getDlgLangMenuStr(FOLDERASWORKSPACE_NODE, nullptr, IDM_FILEBROWSER_POWERSHELLHERE, FB_POWERSHELLHERE);
 	wstring openInNpp = pNativeSpeaker->getDlgLangMenuStr(FOLDERASWORKSPACE_NODE, nullptr, IDM_FILEBROWSER_OPENINNPP, FB_OPENINNPP);
 	wstring shellExecute = pNativeSpeaker->getDlgLangMenuStr(FOLDERASWORKSPACE_NODE, nullptr, IDM_FILEBROWSER_SHELLEXECUTE, FB_SHELLEXECUTE);
 
@@ -382,6 +433,7 @@ void FileBrowser::initPopupMenus()
 	::InsertMenu(_hRootMenu, 0, MF_BYCOMMAND, static_cast<UINT>(-1), 0);
 	::InsertMenu(_hRootMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_EXPLORERHERE, explorerHere.c_str());
 	::InsertMenu(_hRootMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_CMDHERE, cmdHere.c_str());
+	::InsertMenu(_hRootMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_POWERSHELLHERE, powershellHere.c_str());
 
 	_hFolderMenu = ::CreatePopupMenu();
 	::InsertMenu(_hFolderMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_COPYPATH, copyPath.c_str());
@@ -389,7 +441,8 @@ void FileBrowser::initPopupMenus()
 	::InsertMenu(_hFolderMenu, 0, MF_BYCOMMAND, static_cast<UINT>(-1), 0);
 	::InsertMenu(_hFolderMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_EXPLORERHERE, explorerHere.c_str());
 	::InsertMenu(_hFolderMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_CMDHERE, cmdHere.c_str());
-	
+	::InsertMenu(_hFolderMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_POWERSHELLHERE, powershellHere.c_str());
+
 	_hFileMenu = ::CreatePopupMenu();
 	::InsertMenu(_hFileMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_OPENINNPP, openInNpp.c_str());
 	::InsertMenu(_hFileMenu, 0, MF_BYCOMMAND, static_cast<UINT>(-1), 0);
@@ -399,6 +452,7 @@ void FileBrowser::initPopupMenus()
 	::InsertMenu(_hFileMenu, 0, MF_BYCOMMAND, static_cast<UINT>(-1), 0);
 	::InsertMenu(_hFileMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_EXPLORERHERE, explorerHere.c_str());
 	::InsertMenu(_hFileMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_CMDHERE, cmdHere.c_str());
+	::InsertMenu(_hFileMenu, 0, MF_BYCOMMAND, IDM_FILEBROWSER_POWERSHELLHERE, powershellHere.c_str());
 }
 
 bool FileBrowser::selectItemFromPath(const wstring& itemPath) const
@@ -432,7 +486,7 @@ bool FileBrowser::selectItemFromPath(const wstring& itemPath) const
 			if (foundItem)
 			{
 				_treeView.selectItem(foundItem);
-				_treeView.getFocus();
+				_treeView.grabFocus();
 				return true;
 			}
 		}
@@ -603,7 +657,7 @@ void FileBrowser::notified(LPNMHDR notification)
 				BrowserNodeType nType = getNodeType(lpGetInfoTip->hItem);
 				if (nType == browserNodeType_root)
 				{
-					tipStr = *((wstring *)lpGetInfoTip->lParam);
+					tipStr = *(reinterpret_cast<std::wstring*>(lpGetInfoTip->lParam));
 				}
 				else if (nType == browserNodeType_file)
 				{
@@ -695,7 +749,6 @@ void FileBrowser::notified(LPNMHDR notification)
 			case TVN_BEGINDRAG:
 			{
 				_treeView.beginDrag((LPNMTREEVIEW)notification);
-				
 			}
 			break;
 		}
@@ -778,7 +831,7 @@ void FileBrowser::popupMenuCmd(int cmdID)
 		{
 			if (!selectedNode) return;
 
-			const wstring* rootPath = (wstring *)_treeView.getItemParam(selectedNode);
+			const auto* rootPath = reinterpret_cast<std::wstring*>(_treeView.getItemParam(selectedNode));
 			if (_treeView.getParent(selectedNode) != nullptr || rootPath == nullptr)
 				return;
 
@@ -799,22 +852,32 @@ void FileBrowser::popupMenuCmd(int cmdID)
 		case IDM_FILEBROWSER_EXPLORERHERE:
 		{
 			if (!selectedNode) return;
-
-			wstring path = getNodePath(selectedNode);
-			if (doesPathExist(path.c_str()))
+			wstring selPath = getNodePath(selectedNode);
+			if (doesPathExist(selPath.c_str()))
 			{
-				wchar_t cmdStr[1024] = {};
-				if (getNodeType(selectedNode) == browserNodeType_file)
-					wsprintf(cmdStr, L"explorer /select,\"%s\"", path.c_str());
+				namespace fs = std::filesystem;
+				bool isFolder = fs::is_directory(selPath);
+				
+				if (isFolder)
+				{
+					// Just open the folder without selecting anything
+					::ShellExecuteW(getHSelf(), L"explore", selPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+				}
 				else
-					wsprintf(cmdStr, L"explorer \"%s\"", path.c_str());
-				Command cmd(cmdStr);
-				cmd.run(nullptr);
+				{
+					HRESULT hr = openInExplorerAndSelect(selPath.c_str());
+					if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+					{
+						// Fallback: open parent folder
+						::ShellExecuteW(getHSelf(), L"explore", fs::path(selPath).parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+					}
+				}
 			}
 		}
 		break;
 
 		case IDM_FILEBROWSER_CMDHERE:
+		case IDM_FILEBROWSER_POWERSHELLHERE:
 		{
 			if (!selectedNode) return;
 
@@ -824,8 +887,34 @@ void FileBrowser::popupMenuCmd(int cmdID)
 			wstring path = getNodePath(selectedNode);
 			if (doesPathExist(path.c_str()))
 			{
-				Command cmd(NppParameters::getInstance().getNppGUI()._commandLineInterpreter.c_str());
-				cmd.run(nullptr, path.c_str());
+				if (cmdID == IDM_FILEBROWSER_CMDHERE)
+				{
+					Command cmd(L"%COMSPEC%");
+					cmd.run(nullptr, path.c_str());
+				}
+				else
+				{
+					static wchar_t psPath[512] = { L'\0' };
+					if (psPath[0] == L'\0')
+					{
+						const wchar_t* subkey = L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
+						const wchar_t* valueName = L"Path";
+						HKEY hKey = nullptr;
+
+						LONG status = ::RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &hKey);
+
+						if (status != ERROR_SUCCESS) return; // key not found
+
+						DWORD bufSize = sizeof(psPath);
+
+						status = ::RegGetValueW(hKey, nullptr, valueName, RRF_RT_REG_SZ, nullptr, psPath, &bufSize);
+						::RegCloseKey(hKey);
+
+						if (status != ERROR_SUCCESS) return; // value not found
+					}
+					Command powerShell(psPath);
+					powerShell.run(nullptr, path.c_str());
+				}
 			}
 		}
 		break;
@@ -890,10 +979,18 @@ void FileBrowser::popupMenuCmd(int cmdID)
 		case IDM_FILEBROWSER_SHELLEXECUTE:
 		{
 			if (!selectedNode) return;
-			wstring path = getNodePath(selectedNode);
+			wstring literalPath = L"\\\\?\\" + getNodePath(selectedNode);
 
-			if (doesPathExist(path.c_str()))
-				::ShellExecute(NULL, L"open", path.c_str(), NULL, NULL, SW_SHOWNORMAL);
+			if (doesPathExist(literalPath.c_str()))
+			{
+				SHELLEXECUTEINFO sei{};
+				sei.cbSize = sizeof(sei);
+				sei.fMask = SEE_MASK_FLAG_NO_UI;
+				sei.lpVerb = L"open";
+				sei.lpFile = literalPath.c_str();
+				sei.nShow = SW_SHOWNORMAL;
+				::ShellExecuteEx(&sei);
+			}
 		}
 		break;
 	}
@@ -917,6 +1014,9 @@ void FileBrowser::getDirectoryStructure(const wchar_t *dir, const std::vector<ws
 	{
 		do
 		{
+			if ((foundData.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !NppParameters::getInstance().getNppGUI()._isFawSymlinkAllowed) // Ignore junctions and symbolic links to prevent infinite recursive loop, if not allowed
+				continue;
+
 			if (foundData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 			{
 				if (!isInHiddenDir && (foundData.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN))
@@ -952,7 +1052,7 @@ void FileBrowser::getDirectoryStructure(const wchar_t *dir, const std::vector<ws
 	}
 }
 
-void FileBrowser::addRootFolder(wstring rootFolderPath)
+void FileBrowser::addRootFolder(wstring rootFolderPath, std::unordered_set<std::wstring>* pExpandedPaths)
 {
 	if (!doesDirectoryExist(rootFolderPath.c_str()))
 		return;
@@ -1010,7 +1110,19 @@ void FileBrowser::addRootFolder(wstring rootFolderPath)
 	getDirectoryStructure(rootFolderPath.c_str(), patterns2Match, directoryStructure, true, false);
 	HTREEITEM hRootItem = createFolderItemsFromDirStruct(nullptr, directoryStructure);
 	_treeView.customSorting(hRootItem, categorySortFunc, 0, true); // needed here for possible *nix like storages (Samba, WebDAV, WSL, ...)
-	_treeView.expand(hRootItem);
+
+	if (pExpandedPaths)
+	{
+		applyExpandState(hRootItem, pExpandedPaths);
+	}
+	/*
+	else
+	{
+		//_treeView.fold(hRootItem);
+		// Nothing to do, the root is already folded by default
+	}
+	*/
+
 	_folderUpdaters.push_back(new FolderUpdater(directoryStructure, this));
 	_folderUpdaters[_folderUpdaters.size() - 1]->startWatcher();
 }
@@ -1027,14 +1139,14 @@ HTREEITEM FileBrowser::createFolderItemsFromDirStruct(HTREEITEM hParentItem, con
 			rootPath[len - 1] = '\0';
 
 		SortingData4lParam* customData = new SortingData4lParam(rootPath, L"", true);
-		sortingDataArray.push_back(customData);
+		_sortingDataArray.push_back(customData);
 
 		hFolderItem = _treeView.addItem(directoryStructure._name.c_str(), TVI_ROOT, INDEX_CLOSE_ROOT, reinterpret_cast<LPARAM>(customData));
 	}
 	else
 	{
 		SortingData4lParam* customData = new SortingData4lParam(L"", directoryStructure._name, true);
-		sortingDataArray.push_back(customData);
+		_sortingDataArray.push_back(customData);
 
 		hFolderItem = _treeView.addItem(directoryStructure._name.c_str(), hParentItem, INDEX_CLOSE_NODE, reinterpret_cast<LPARAM>(customData));
 	}
@@ -1047,7 +1159,7 @@ HTREEITEM FileBrowser::createFolderItemsFromDirStruct(HTREEITEM hParentItem, con
 	for (const auto& file : directoryStructure._files)
 	{
 		SortingData4lParam* customData = new SortingData4lParam(L"", file._name, false);
-		sortingDataArray.push_back(customData);
+		_sortingDataArray.push_back(customData);
 
 		_treeView.addItem(file._name.c_str(), hFolderItem, INDEX_LEAF, reinterpret_cast<LPARAM>(customData));
 	}
@@ -1112,7 +1224,7 @@ vector<wstring> FileBrowser::getRoots() const
 		tvItem.hItem = hItemNode;
 		SendMessage(_treeView.getHSelf(), TVM_GETITEM, 0, reinterpret_cast<LPARAM>(&tvItem));
 
-		roots.push_back(reinterpret_cast<SortingData4lParam*>(tvItem.lParam)->_rootPath);
+		roots.push_back((reinterpret_cast<SortingData4lParam*>(tvItem.lParam))->_rootPath);
 	}
 	return roots;
 }
@@ -1130,7 +1242,7 @@ wstring FileBrowser::getSelectedItemPath() const
 
 std::vector<FileBrowser::FilesToChange> FileBrowser::getFilesFromParam(LPARAM lParam) const
 {
-	const std::vector<wstring> filesToChange = *(std::vector<wstring>*)lParam;
+	const auto& filesToChange = *(reinterpret_cast<std::vector<std::wstring>*>(lParam));
 	const wstring separator = L"\\\\";
 	const size_t separatorLength = separator.length();
 
@@ -1218,17 +1330,17 @@ bool FileBrowser::addToTree(FilesToChange & group, HTREEITEM node)
 
 		// Not found, good - Action
 		for (auto & file : group._files) {
-			if (::PathIsDirectory((group._commonPath + file).c_str()))
+			if (doesDirectoryExist((group._commonPath + file).c_str()))
 			{
 				SortingData4lParam* customData = new SortingData4lParam(L"", file, true);
-				sortingDataArray.push_back(customData);
+				_sortingDataArray.push_back(customData);
 
 				_treeView.addItem(file.c_str(), node, INDEX_CLOSE_NODE, reinterpret_cast<LPARAM>(customData));
 			}
 			else
 			{
 				SortingData4lParam* customData = new SortingData4lParam(L"", file, false);
-				sortingDataArray.push_back(customData);
+				_sortingDataArray.push_back(customData);
 
 				_treeView.addItem(file.c_str(), node, INDEX_LEAF, reinterpret_cast<LPARAM>(customData));
 			}
@@ -1335,6 +1447,19 @@ std::vector<HTREEITEM> FileBrowser::findInTree(FilesToChange & group, HTREEITEM 
 
 	if (group._linarWithoutLastPathElement.empty())
 	{
+		// items to find should have existing corresponding files on disk (fixes vanishing or multiplying of FaW-panel items)
+		group._files.erase(std::remove_if(group._files.begin(), group._files.end(),
+			[&group](const auto& file)
+			{
+				return doesPathExist((group._commonPath + file).c_str());
+			}),
+			group._files.end());
+
+		if (group._files.empty())
+		{
+			return {};
+		}
+
 		// Search
 		return findChildNodesFromNames(node, group._files);
 	}
@@ -1420,13 +1545,99 @@ bool FileBrowser::renameInTree(const wstring& rootPath, HTREEITEM node, const st
 	if (foundItem == nullptr)
 			return false;
 
-	// found it, rename it
+	// found it, try to rename it
+	if (!_treeView.renameItem(foundItem, renameTo.c_str()))
+	{
+		// renameItem just prevented multiplication of a FaW-panel item
+		// (typical situation - renaming of a previously added short-lived "filepath.tmp" treeview item,
+		// which had been created before as a part of a complex save-file-as-tmp-then-rename op...)
+
+		std::filesystem::path path2Check = rootPath;
+		for (const auto& part : linarPathArrayFrom)
+		{
+			path2Check /= part; // reconstruct back the split path of item being renamed
+		}
+
+		if (!doesPathExist(path2Check.wstring().c_str()))
+		{
+			_treeView.removeItem(foundItem); // remove non-existing orphan
+			return false;
+		}
+	}
+
 	_treeView.renameItem(foundItem, renameTo.c_str());
 	SortingData4lParam* compareData = reinterpret_cast<SortingData4lParam*>(_treeView.getItemParam(foundItem));
 	compareData->_label = renameTo;
 	_treeView.customSorting(_treeView.getParent(foundItem), categorySortFunc, 0, false);
 
 	return true;
+}
+
+std::vector<std::wstring> FileBrowser::getExpandedPathsFromFaW() const
+{
+	std::vector<std::wstring> expandedList;
+	HWND hTree = _treeView.getHSelf();
+
+	std::function<void(HTREEITEM)> walk = [&](HTREEITEM hItem) {
+		while (hItem != nullptr)
+		{
+			UINT state = TreeView_GetItemState(hTree, hItem, TVIS_EXPANDED);
+			if (state & TVIS_EXPANDED)
+			{
+				std::wstring path = getNodePath(hItem);
+				if (!path.empty())
+				{
+					expandedList.push_back(path);
+				}
+			}
+
+			HTREEITEM hChild = TreeView_GetChild(hTree, hItem);
+			if (hChild)
+			{
+				walk(hChild);
+			}
+
+			hItem = TreeView_GetNextSibling(hTree, hItem);
+		}
+	};
+
+	HTREEITEM hRoot = TreeView_GetRoot(hTree);
+	walk(hRoot);
+	return expandedList;
+}
+
+void FileBrowser::applyExpandState(HTREEITEM rootHItem, std::unordered_set<std::wstring>* pExpandedPaths)
+{
+	if (!rootHItem || !pExpandedPaths || pExpandedPaths->empty()) return;
+
+	std::wstring rootPath = getNodePath(rootHItem);
+	if (rootPath.empty()) return;
+
+	// Walk the tree and expand nodes that match the paths in pExpandedPaths.
+	// pExpandedPaths is the list of expaned node under rootHItem, which is modified in place to remove paths that have been expanded,
+	// so we can stop early the recursive walking if all paths are found.
+	std::function<void(HTREEITEM)> walkAndExpand = [&](HTREEITEM hItem) {
+		if (!hItem || pExpandedPaths->empty()) return;
+
+		std::wstring path = getNodePath(hItem);
+		auto it = pExpandedPaths->find(path);
+		if (it != pExpandedPaths->end())
+		{
+			_treeView.expand(hItem);
+			pExpandedPaths->erase(it);
+		}
+
+		if (pExpandedPaths->empty()) return;
+
+		for (HTREEITEM hChild = _treeView.getChildFrom(hItem);
+			hChild != nullptr;
+			hChild = _treeView.getNextSibling(hChild))
+		{
+			walkAndExpand(hChild);
+		}
+	};
+
+	walkAndExpand(rootHItem);
 }
 
 int CALLBACK FileBrowser::categorySortFunc(LPARAM lParam1, LPARAM lParam2, LPARAM /*lParamSort*/)
@@ -1451,7 +1662,7 @@ bool FolderInfo::addToStructure(wstring & fullpath, std::vector<wstring> linarPa
 	{
 		fullpath += L"\\";
 		fullpath += linarPathArray[0];
-		if (PathIsDirectory(fullpath.c_str()))
+		if (doesDirectoryExist(fullpath.c_str()))
 		{
 			// search in folders, if found - no good
 			for (const auto& folder : _subFolders)
@@ -1470,7 +1681,7 @@ bool FolderInfo::addToStructure(wstring & fullpath, std::vector<wstring> linarPa
 				if (linarPathArray[0] == file.getName())
 					return false; // Maybe already added?
 			}
-			_files.push_back(FileInfo(linarPathArray[0], this));
+			_files.push_back(FileInfo(linarPathArray[0]));
 			return true;
 		}	
 	}
@@ -1582,29 +1793,9 @@ void FolderUpdater::stopWatcher()
 	::CloseHandle(_EventHandle);
 }
 
-LPCWSTR explainAction(DWORD dwAction)
-{
-	switch (dwAction)
-	{
-	case FILE_ACTION_ADDED:
-		return L"Added";
-	case FILE_ACTION_REMOVED:
-		return L"Deleted";
-	case FILE_ACTION_MODIFIED:
-		return L"Modified";
-	case FILE_ACTION_RENAMED_OLD_NAME:
-		return L"Renamed From";
-	case FILE_ACTION_RENAMED_NEW_NAME:
-		return L"Renamed ";
-	default:
-		return L"BAD DATA";
-	}
-}
-
-
 DWORD WINAPI FolderUpdater::watching(void *params)
 {
-	FolderUpdater *thisFolderUpdater = (FolderUpdater *)params;
+	auto* thisFolderUpdater = static_cast<FolderUpdater*>(params);
 
 	wstring dir2Watch = (thisFolderUpdater->_rootFolder)._rootPath;
 	if (dir2Watch[dir2Watch.length() - 1] != '\\')
@@ -1697,7 +1888,7 @@ DWORD WINAPI FolderUpdater::watching(void *params)
 	// call Terminate() automatically.
 	changes.Terminate();
 	//printStr(L"Quit watching thread");
-	return EXIT_SUCCESS;
+	return ERROR_SUCCESS;
 }
 
 void FolderUpdater::processChange(DWORD dwAction, std::vector<wstring> filesToChange, FolderUpdater* thisFolderUpdater)
